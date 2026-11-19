@@ -3,17 +3,11 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /**
- * Turns the host's input messages for one session window into Gecko input
- * events.  The window has no native input source; the host is the pointer
- * and the keyboard.  Positions are CSS pixels from the top left corner of
- * the window.  MODS is a sum of 1 Shift, 2 Control, 4 Alt and 8 Meta.
+ * Turns the host's keyboard messages for one session window into Gecko
+ * input events.  The window has no native input source; the host is the
+ * keyboard, and the pointer too, but that comes over the frame channel.
+ * MODS is a sum of 1 Shift, 2 Control, 4 Alt and 8 Meta.
  *
- *   {t:"mouse", type, x, y, button, buttons, count, mods}
- *       TYPE is "move", "down", "up" or "leave".  BUTTON is 0 left, 1 middle
- *       or 2 right; BUTTONS is the DOM mask of the buttons held after the
- *       event; COUNT is the click count of a "down" or "up".
- *   {t:"wheel", x, y, dx, dy, unit, mods}
- *       UNIT is "pixel" or "line".
  *   {t:"key", key, mods, cb?}
  *       One press and release of the key whose DOM key value is KEY.  With
  *       CB, the answer {handled} tells whether the page or its default
@@ -23,19 +17,12 @@
  */
 
 const MODIFIERS = [
-  // Host bit, nsIDOMWindowUtils.MODIFIER_*, key value, code.
-  [1, 0x4, "Shift", "ShiftLeft"],
-  [2, 0x2, "Control", "ControlLeft"],
-  [4, 0x1, "Alt", "AltLeft"],
-  [8, 0x8, "Meta", "MetaLeft"],
+  // Host bit, key value, code.
+  [1, "Shift", "ShiftLeft"],
+  [2, "Control", "ControlLeft"],
+  [4, "Alt", "AltLeft"],
+  [8, "Meta", "MetaLeft"],
 ];
-
-const MOUSE_TYPES = {
-  move: "mousemove",
-  down: "mousedown",
-  up: "mouseup",
-  leave: "mouseout",
-};
 
 // The host knows what a key means, not where it is on the keyboard, but
 // Gecko tracks keys by their code.  Assume the US layout.
@@ -116,54 +103,8 @@ export class SessionInput {
     }
   }
 
-  // MODS as nsIDOMWindowUtils.MODIFIER_* flags.
-  #modifiers(mods) {
-    return MODIFIERS.reduce(
-      (flags, [bit, flag]) => (mods & bit ? flags | flag : flags),
-      0
-    );
-  }
-
   handle(message) {
     switch (message.t) {
-      case "mouse": {
-        const pressed = message.type == "down" || message.type == "up";
-        // Dispatched through the widget like native input, so that it takes
-        // the same path through async scrolling and hit testing.
-        this.#window.synthesizeMouseEvent(
-          MOUSE_TYPES[message.type],
-          message.x,
-          message.y,
-          {
-            button: message.button ?? 0,
-            buttons: message.buttons ?? 0,
-            clickCount: pressed ? (message.count ?? 1) : 0,
-            modifiers: this.#modifiers(message.mods),
-          },
-          { isAsyncEnabled: true, isDOMEventSynthesized: false }
-        );
-        break;
-      }
-      case "wheel": {
-        const utils = this.#window.windowUtils;
-        const lines = message.unit == "line";
-        utils.sendWheelEvent(
-          message.x,
-          message.y,
-          message.dx,
-          message.dy,
-          0,
-          lines
-            ? this.#window.WheelEvent.DOM_DELTA_LINE
-            : this.#window.WheelEvent.DOM_DELTA_PIXEL,
-          this.#modifiers(message.mods),
-          lines ? Math.trunc(message.dx) : 0,
-          lines ? Math.trunc(message.dy) : 0,
-          utils.WHEEL_EVENT_ASYNC_ENABLED |
-            (lines ? 0 : utils.WHEEL_EVENT_CAUSED_BY_NO_LINE_OR_PAGE_DELTA_DEVICE)
-        );
-        break;
-      }
       case "key":
         this.#key(message);
         break;
@@ -189,7 +130,7 @@ export class SessionInput {
     // The processor takes modifier state from the modifier keys it has seen
     // go down, not from the event.
     const held = MODIFIERS.filter(([bit]) => mods & bit).map(
-      ([, , name, modifierCode]) => event({ key: name, code: modifierCode })
+      ([, name, modifierCode]) => event({ key: name, code: modifierCode })
     );
     this.#begin();
     held.forEach(modifier => this.#tip.keydown(modifier));

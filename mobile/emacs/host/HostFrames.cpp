@@ -9,7 +9,11 @@
 #include <unordered_map>
 
 #include "frames.h"
+#include "mozilla/MouseEvents.h"
 #include "mozilla/Mutex.h"
+#include "mozilla/TimeStamp.h"
+#include "mozilla/dom/MouseEventBinding.h"
+#include "mozilla/dom/WheelEventBinding.h"
 #include "mozilla/gfx/FileHandleWrapper.h"
 #include "mozilla/gfx/Logging.h"
 #include "mozilla/gfx/gfxVars.h"
@@ -20,6 +24,7 @@
 #include "mozilla/widget/DMABufDevice.h"
 #include "mozilla/widget/DMABufFormats.h"
 #include "mozilla/widget/DMABufSurface.h"
+#include "mozilla/widget/HeadlessWidget.h"
 #include "mozilla/widget/WaylandBuffer.h"
 #include "nsThreadUtils.h"
 #include "prenv.h"
@@ -28,8 +33,149 @@ namespace mozilla::widget {
 
 namespace {
 
-// Gecko's end of the frame channel.  Frames are sent from the render thread;
-// the host's packets are read on a thread of their own.
+// What the host's pointer does over a view, as it comes off the channel.
+union PointerPacket {
+  uint32_t type;
+  emacs_pointer_motion motion;
+  emacs_pointer_button button;
+  emacs_pointer_axis axis;
+  emacs_pointer_leave leave;
+};
+
+// A session window has no native pointer; the host's is the real one over
+// its view.  This makes the widget events a native widget would make.
+class HostPointer final {
+ public:
+  static void Handle(const PointerPacket& aPacket);
+
+ private:
+  // The DOM mask of the buttons held down.
+  uint32_t mButtons = 0;
+  // The last press, to tell a double click from two clicks.
+  TimeStamp mPressed;
+  LayoutDeviceIntPoint mPressedAt;
+  uint32_t mPressedButton = 0;
+  int32_t mClicks = 0;
+};
+
+void HostPointer::Handle(const PointerPacket& aPacket) {
+  // Main thread only, like the widgets.
+  static std::unordered_map<uint32_t, HostPointer> sPointers;
+
+  RefPtr<HeadlessWidget> widget =
+      HeadlessWidget::FromHostView(aPacket.motion.view);
+  if (!widget) {
+    sPointers.erase(aPacket.motion.view);
+    return;
+  }
+  HostPointer& pointer = sPointers[aPacket.motion.view];
+
+  // Every packet but the leave starts like a motion.
+  const auto& at = aPacket.motion;
+  const bool leave = aPacket.type == EMACS_POINTER_LEAVE;
+  const LayoutDeviceIntPoint point =
+      leave ? pointer.mPressedAt
+            : LayoutDeviceIntPoint(NSToIntRound(at.x), NSToIntRound(at.y));
+  Modifiers modifiers = MODIFIER_NONE;
+  if (!leave) {
+    modifiers |= at.modifiers & EMACS_SHIFT ? MODIFIER_SHIFT : 0;
+    modifiers |= at.modifiers & EMACS_CONTROL ? MODIFIER_CONTROL : 0;
+    modifiers |= at.modifiers & EMACS_ALT ? MODIFIER_ALT : 0;
+    modifiers |= at.modifiers & EMACS_META ? MODIFIER_META : 0;
+  }
+  auto init = [&](WidgetMouseEventBase& aEvent) {
+    aEvent.mRefPoint = point;
+    aEvent.mModifiers = modifiers;
+    aEvent.mButtons = pointer.mButtons;
+    aEvent.mInputSource = dom::MouseEvent_Binding::MOZ_SOURCE_MOUSE;
+    aEvent.AssignEventTime(WidgetEventTime());
+  };
+
+  switch (aPacket.type) {
+    case EMACS_POINTER_MOTION: {
+      WidgetMouseEvent event(true, eMouseMove, widget,
+                             WidgetMouseEvent::eReal);
+      init(event);
+      widget->DispatchInputEvent(&event);
+      break;
+    }
+    case EMACS_POINTER_LEAVE: {
+      WidgetMouseEvent event(true, eMouseExitFromWidget, widget,
+                             WidgetMouseEvent::eReal);
+      init(event);
+      event.mExitFrom = Some(WidgetMouseEvent::ePlatformTopLevel);
+      widget->DispatchInputEvent(&event);
+      break;
+    }
+    case EMACS_POINTER_BUTTON: {
+      const auto& button = aPacket.button;
+      // The DOM counts the right button before the middle one in its mask.
+      static const uint32_t kFlags[] = {
+          MouseButtonsFlag::ePrimaryFlag, MouseButtonsFlag::eMiddleFlag,
+          MouseButtonsFlag::eSecondaryFlag, MouseButtonsFlag::e4thFlag,
+          MouseButtonsFlag::e5thFlag};
+      if (button.button >= std::size(kFlags)) {
+        break;
+      }
+      if (button.pressed) {
+        pointer.mButtons |= kFlags[button.button];
+        const TimeStamp now = TimeStamp::Now();
+        const LayoutDeviceIntPoint moved = point - pointer.mPressedAt;
+        const bool again =
+            pointer.mClicks && pointer.mClicks < 3 &&
+            button.button == pointer.mPressedButton &&
+            (now - pointer.mPressed).ToMilliseconds() < 400 &&
+            std::abs(moved.x.value) <= 4 && std::abs(moved.y.value) <= 4;
+        pointer.mClicks = again ? pointer.mClicks + 1 : 1;
+        pointer.mPressed = now;
+        pointer.mPressedAt = point;
+        pointer.mPressedButton = button.button;
+      } else {
+        pointer.mButtons &= ~kFlags[button.button];
+      }
+      WidgetMouseEvent event(true, button.pressed ? eMouseDown : eMouseUp,
+                             widget, WidgetMouseEvent::eReal);
+      init(event);
+      event.mButton = button.button;
+      event.mClickCount = pointer.mClicks;
+      widget->DispatchInputEvent(&event);
+      // As on other Linux widgets, the context menu opens on the press.
+      if (button.pressed && button.button == MouseButton::eSecondary &&
+          !widget->Destroyed()) {
+        WidgetPointerEvent menu(true, eContextMenu, widget);
+        init(menu);
+        menu.mButton = MouseButton::eSecondary;
+        menu.mClickCount = 1;
+        widget->DispatchInputEvent(&menu);
+      }
+      break;
+    }
+    case EMACS_POINTER_AXIS: {
+      const auto& axis = aPacket.axis;
+      WidgetWheelEvent event(true, eWheel, widget);
+      init(event);
+      event.mIsNoLineOrPageDelta = true;
+      if (axis.notches_x || axis.notches_y) {
+        // Three lines to the notch, like the other Linux widgets.
+        event.mDeltaMode = dom::WheelEvent_Binding::DOM_DELTA_LINE;
+        event.mWheelTicksX = axis.notches_x / 120.0;
+        event.mWheelTicksY = axis.notches_y / 120.0;
+        event.mDeltaX = event.mWheelTicksX * 3;
+        event.mDeltaY = event.mWheelTicksY * 3;
+      } else {
+        event.mDeltaMode = dom::WheelEvent_Binding::DOM_DELTA_PIXEL;
+        event.mDeltaX = axis.dx;
+        event.mDeltaY = axis.dy;
+      }
+      widget->DispatchInputEvent(&event);
+      break;
+    }
+  }
+}
+
+// Gecko's end of the frame channel.  Frames are sent from the render thread
+// and cursors from the main thread; the host's packets are read on a thread
+// of their own.
 class FrameChannel final {
  public:
   static FrameChannel& Get() {
@@ -38,6 +184,7 @@ class FrameChannel final {
   }
 
   void Send(uint32_t aView, DMABufSurface* aSurface);
+  void SendCursor(uint32_t aView, const char* aName);
 
  private:
   FrameChannel();
@@ -125,15 +272,32 @@ void FrameChannel::Send(uint32_t aView, DMABufSurface* aSurface) {
   }
 }
 
+void FrameChannel::SendCursor(uint32_t aView, const char* aName) {
+  emacs_view_cursor cursor{EMACS_VIEW_CURSOR, aView, {}};
+  strncpy(cursor.name, aName, sizeof(cursor.name) - 1);
+  send(mSocket, &cursor, sizeof(cursor), MSG_NOSIGNAL);
+}
+
 void FrameChannel::Read() {
   union {
     uint32_t type;
     emacs_frame_release release;
     emacs_frame_done done;
+    PointerPacket pointer;
   } packet;
   while (recv(mSocket, &packet, sizeof(packet), 0) > 0) {
-    if (packet.type == EMACS_FRAME_RELEASE) {
-      Release(packet.release.buffer);
+    switch (packet.type) {
+      case EMACS_FRAME_RELEASE:
+        Release(packet.release.buffer);
+        break;
+      case EMACS_POINTER_MOTION:
+      case EMACS_POINTER_BUTTON:
+      case EMACS_POINTER_AXIS:
+      case EMACS_POINTER_LEAVE:
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "HostPointer::Handle",
+            [pointer = packet.pointer] { HostPointer::Handle(pointer); }));
+        break;
     }
   }
 }
@@ -158,6 +322,10 @@ void FrameChannel::Release(uint32_t aBuffer) {
 }
 
 }  // namespace
+
+void HostSetCursor(uint32_t aView, const char* aName) {
+  FrameChannel::Get().SendCursor(aView, aName);
+}
 
 HostNativeLayerRoot::HostNativeLayerRoot(uint32_t aView) : mView(aView) {
   if (!gfx::gfxVars::UseDMABufSurfaceExport()) {

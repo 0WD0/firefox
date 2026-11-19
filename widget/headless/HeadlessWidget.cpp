@@ -7,6 +7,7 @@
 #include "ErrorList.h"
 #include "HeadlessCompositorWidget.h"
 #include "HeadlessKeyBindings.h"
+#include "gfxPlatform.h"
 #include "InputData.h"
 #include "MouseEvents.h"
 #include "UnitTransforms.h"
@@ -14,15 +15,16 @@
 #include "mozilla/Maybe.h"
 #include "mozilla/NativeKeyBindingsType.h"
 #include "mozilla/Preferences.h"
-#include "mozilla/Services.h"
 #include "mozilla/TextEventDispatcher.h"
 #include "mozilla/TextEvents.h"
 #include "mozilla/WritingModes.h"
 #include "mozilla/gfx/gfxVars.h"
 #include "mozilla/widget/HeadlessWidgetTypes.h"
+#ifdef MOZ_HOST_FRAMES
+#  include "mozilla/widget/HostFrames.h"
+#endif
 #include "mozilla/widget/PlatformWidgetTypes.h"
 #include "mozilla/widget/Screen.h"
-#include "nsIObserverService.h"
 #include "nsIScreen.h"
 
 using namespace mozilla;
@@ -57,6 +59,18 @@ namespace mozilla {
 namespace widget {
 
 StaticAutoPtr<nsTArray<HeadlessWidget*>> HeadlessWidget::sActiveWindows;
+StaticAutoPtr<nsTArray<HeadlessWidget*>> HeadlessWidget::sWidgets;
+
+HeadlessWidget* HeadlessWidget::FromHostView(uint32_t aView) {
+  if (sWidgets) {
+    for (HeadlessWidget* widget : *sWidgets) {
+      if (widget->mHostView == aView) {
+        return widget;
+      }
+    }
+  }
+  return nullptr;
+}
 
 already_AddRefed<HeadlessWidget> HeadlessWidget::GetActiveWindow() {
   if (!sActiveWindows) {
@@ -85,6 +99,11 @@ HeadlessWidget::HeadlessWidget()
     sActiveWindows = new nsTArray<HeadlessWidget*>();
     ClearOnShutdown(&sActiveWindows);
   }
+  if (!sWidgets) {
+    sWidgets = new nsTArray<HeadlessWidget*>();
+    ClearOnShutdown(&sWidgets);
+  }
+  sWidgets->AppendElement(this);
 }
 
 HeadlessWidget::~HeadlessWidget() {
@@ -99,6 +118,7 @@ void HeadlessWidget::Destroy() {
   }
   LOG(("HeadlessWidget::Destroy [%p]\n", (void*)this));
   mDestroyed = true;
+  sWidgets->RemoveElement(this);
 
   if (sActiveWindows) {
     int32_t index = sActiveWindows->IndexOf(this);
@@ -200,6 +220,7 @@ void HeadlessWidget::SetFocus(Raise aRaise,
 }
 
 void HeadlessWidget::SetCursor(const Cursor& aCursor) {
+#ifdef MOZ_HOST_FRAMES
   // CSS cursor keywords, in the order of nsCursor.
   static const char* const kNames[] = {
       "default",     "wait",          "text",        "pointer",
@@ -213,19 +234,12 @@ void HeadlessWidget::SetCursor(const Cursor& aCursor) {
       "ns-resize",   "ew-resize",     "none",
   };
   static_assert(std::size(kNames) == eCursorCount);
-
-  const bool changed = aCursor.mDefaultCursor != mCursor.mDefaultCursor;
+  if (aCursor.mDefaultCursor != mCursor.mDefaultCursor &&
+      gfxPlatform::HostPresentsFrames()) {
+    HostSetCursor(mHostView, kNames[aCursor.mDefaultCursor]);
+  }
+#endif
   nsIWidget::SetCursor(aCursor);
-  if (!changed || !gfxPlatform::HostPresentsFrames()) {
-    return;
-  }
-  if (nsCOMPtr<nsIObserverService> observers = services::GetObserverService()) {
-    nsAutoString data;
-    data.AppendInt(mHostView);
-    data.Append(' ');
-    data.AppendASCII(kNames[aCursor.mDefaultCursor]);
-    observers->NotifyObservers(nullptr, "host-view-cursor", data.get());
-  }
 }
 
 void HeadlessWidget::Enable(bool aState) { mEnabled = aState; }

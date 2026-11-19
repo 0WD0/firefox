@@ -2,11 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
-/* The frame channel: how Gecko hands rendered frames to the host.
+/* The frame channel: what passes between Gecko and the host for each view
+   at the pace of the screen and the pointer.
 
    Gecko owns no window.  Each view (one per session window) is rendered on
    the GPU into dmabufs, and each finished frame is sent to the host, which
-   shows it on a surface of its own.
+   shows it on a surface of its own.  The host in turn sends what its
+   pointer does over that surface, and Gecko says which pointer shape the
+   page wants there.
 
    Transport: a SOCK_SEQPACKET Unix socket.  The host listens on the path in
    the environment variable EMACS_GECKO_FRAMES and Gecko connects.  Every
@@ -26,6 +29,12 @@ enum {
   /* Host to Gecko.  */
   EMACS_FRAME_RELEASE = 2,
   EMACS_FRAME_DONE = 3,
+  EMACS_POINTER_MOTION = 4,
+  EMACS_POINTER_BUTTON = 5,
+  EMACS_POINTER_AXIS = 6,
+  EMACS_POINTER_LEAVE = 7,
+  /* Gecko to host.  */
+  EMACS_VIEW_CURSOR = 8,
 };
 
 #define EMACS_FRAME_MAX_PLANES 4
@@ -64,6 +73,58 @@ struct emacs_frame_release {
 struct emacs_frame_done {
   uint32_t type;
   uint32_t view;
+};
+
+/* The modifier keys held during a pointer event.  */
+enum {
+  EMACS_SHIFT = 1,
+  EMACS_CONTROL = 2,
+  EMACS_ALT = 4,
+  EMACS_META = 8,
+};
+
+/* The pointer is at X, Y in VIEW, in pixels of the view's latest frame.
+   Sent when it enters the view and when it moves there.  */
+struct emacs_pointer_motion {
+  uint32_t type;
+  uint32_t view;
+  float x, y;
+  uint32_t modifiers;
+};
+
+/* BUTTON went down or up: 0 left, 1 middle, 2 right, 3 back, 4 forward.  */
+struct emacs_pointer_button {
+  uint32_t type;
+  uint32_t view;
+  float x, y;
+  uint32_t modifiers;
+  uint32_t button;
+  uint32_t pressed;
+};
+
+/* Scrolling by DX, DY frame pixels; positive is right and down.  A wheel
+   that turns in notches says how far in NOTCHES, in 120ths of one, and
+   then that counts instead of the distance.  */
+struct emacs_pointer_axis {
+  uint32_t type;
+  uint32_t view;
+  float x, y;
+  uint32_t modifiers;
+  float dx, dy;
+  int32_t notches_x, notches_y;
+};
+
+/* The pointer left VIEW.  */
+struct emacs_pointer_leave {
+  uint32_t type;
+  uint32_t view;
+};
+
+/* The pointer over VIEW should have the shape with this CSS cursor name.  */
+struct emacs_view_cursor {
+  uint32_t type;
+  uint32_t view;
+  char name[24];
 };
 
 #endif /* mozilla_emacs_frames_h */

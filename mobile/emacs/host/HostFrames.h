@@ -48,6 +48,9 @@ class HostNativeLayerRoot final : public layers::NativeLayerRoot {
   uint32_t mSent = 0;
 };
 
+// Tells the host the pointer shape, a CSS cursor name, for a view.
+void HostSetCursor(uint32_t aView, const char* aName);
+
 }  // namespace widget
 }  // namespace mozilla
 

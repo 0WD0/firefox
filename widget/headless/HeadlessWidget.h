@@ -46,6 +46,7 @@ class HeadlessWidget final : public nsIWidget {
 
   // Names this widget's frames to a host that presents them.
   uint32_t HostView() const { return mHostView; }
+  static HeadlessWidget* FromHostView(uint32_t aView);
 
   NS_INLINE_DECL_REFCOUNTING_INHERITED(HeadlessWidget, nsIWidget)
 
@@ -73,7 +74,7 @@ class HeadlessWidget final : public nsIWidget {
   void Enable(bool aState) override;
   bool IsEnabled() const override;
   void SetFocus(Raise, mozilla::dom::CallerType aCallerType) override;
-  // Tells a host that presents this widget's frames the pointer's shape.
+  // A host that presents this widget's frames also draws its pointer.
   void SetCursor(const Cursor&) override;
   LayoutDeviceIntRect GetBounds() override { return mBounds; }
   void Invalidate(const LayoutDeviceIntRect& aRect) override {
@@ -137,6 +138,7 @@ class HeadlessWidget final : public nsIWidget {
  private:
   ~HeadlessWidget();
   static inline std::atomic<uint32_t> sLastHostView{0};
+  static StaticAutoPtr<nsTArray<HeadlessWidget*>> sWidgets;
   const uint32_t mHostView = ++sLastHostView;
   bool mEnabled;
   bool mVisible;
