@@ -14,12 +14,18 @@ reach Gecko with the prefix stripped.  Leaves niri.log, viewer.log,
 producer.log and shot-N.png in OUTDIR.  The nested niri opens a window on the
 desktop while this runs; the keyboard focus goes back to the window that had
 it.
+
+With CHECK_COMPOSITOR=weston, a nested weston in kiosk mode takes niri's
+place, with a touchscreen that build/touch.so drives from the FIFO in the
+TOUCH_FIFO environment variable of what runs inside; it takes no
+screenshots.
 """
 import glob, json, os, shutil, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 VIEWER = f"{HERE}/build/viewer"
 PRODUCER = f"{HERE}/build/producer"
+TOUCH = f"{HERE}/build/touch.so"
 HOST = f"{HERE}/../host.py"
 HOST_EL = f"{HERE}/../host.el"
 GECKO = f"{HERE}/../../../../obj-emacs/dist/bin/gecko-emacs"
@@ -67,21 +73,36 @@ open(config, "w").write(CONFIG)
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "NIRI_SOCKET")}
 procs = []
 focused = (host_niri("focused-window") or {}).get("id")
+weston = os.environ.get("CHECK_COMPOSITOR") == "weston"
+host_display = os.path.join(real_runtime, os.environ["WAYLAND_DISPLAY"])
 try:
-    with open(f"{out}/niri.log", "w") as log:
-        procs.append(subprocess.Popen(
-            ["niri", "-c", config],
-            env=dict(env, XDG_RUNTIME_DIR=runtime,
-                     WAYLAND_DISPLAY=os.path.join(real_runtime, os.environ["WAYLAND_DISPLAY"])),
-            stdout=log, stderr=log))
-    niri_socket = wait_for(lambda: glob.glob(f"{runtime}/niri.*.sock"), "niri socket")[0]
+    if weston:
+        touch = os.path.join(runtime, "touch")
+        os.mkfifo(touch)
+        with open(f"{out}/weston.log", "w") as log:
+            procs.append(subprocess.Popen(
+                ["weston", "--backend=wayland", "--shell=kiosk", "--socket=wayland-1",
+                 "--width=800", "--height=1200", "--idle-time=0", f"--modules={TOUCH}"],
+                env=dict(env, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=host_display,
+                         WESTON_TOUCH_FIFO=touch),
+                stdout=log, stderr=log))
+        wait_for(lambda: os.path.exists(f"{runtime}/wayland-1"), "weston socket")
+        inner = dict(env, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY="wayland-1", TOUCH_FIFO=touch)
+    else:
+        with open(f"{out}/niri.log", "w") as log:
+            procs.append(subprocess.Popen(
+                ["niri", "-c", config], env=dict(env, XDG_RUNTIME_DIR=runtime,
+                                                 WAYLAND_DISPLAY=host_display),
+                stdout=log, stderr=log))
+        niri_socket = wait_for(lambda: glob.glob(f"{runtime}/niri.*.sock"), "niri socket")[0]
+        display = os.path.basename(niri_socket).split(".")[1]
+        inner = dict(env, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=display,
+                     NIRI_SOCKET=niri_socket)
     if focused is not None:
         # The new window takes the focus, and with it what the user types.
         wait_for(lambda: (host_niri("focused-window") or {}).get("id") != focused,
-                 "nested niri window", 3)
+                 "nested compositor window", 3)
         host_niri("action", "focus-window", "--id", str(focused))
-    display = os.path.basename(niri_socket).split(".")[1]
-    inner = dict(env, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=display, NIRI_SOCKET=niri_socket)
     gecko_vars = {k[6:]: v for k, v in os.environ.items() if k.startswith("GECKO_")}
     if kind != "emacs":
         with open(f"{out}/viewer.log", "w") as log:
@@ -109,8 +130,9 @@ try:
                                         stdout=log, stderr=subprocess.STDOUT)
         procs.append(producer)
     time.sleep(seconds * 0.7)
-    windows = json.loads(subprocess.run(["niri", "msg", "-j", "windows"], env=inner,
-                                        capture_output=True, text=True).stdout or "[]")
+    windows = [] if weston else json.loads(
+        subprocess.run(["niri", "msg", "-j", "windows"], env=inner,
+                       capture_output=True, text=True).stdout or "[]")
     print("windows:", [(w["id"], w.get("title"), w.get("app_id")) for w in windows])
     for w in windows:
         shot = f"{out}/shot-{w['id']}.png"

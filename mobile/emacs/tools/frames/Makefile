@@ -1,7 +1,7 @@
 PROTOCOLS := $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 CFLAGS := -O2 -g -Wall -Wextra -I../../host -Ibuild
 
-all: build/viewer build/producer
+all: build/viewer build/producer build/touch.so
 
 build:
 	mkdir -p $@
@@ -22,6 +22,10 @@ build/viewer: viewer.c ../../host/frames.h $(GENERATED)
 build/producer: producer.c ../../host/frames.h | build
 	$(CC) $(CFLAGS) -o $@ producer.c \
 	  $(shell pkg-config --cflags --libs gbm egl glesv2 libdrm)
+
+build/touch.so: touch.c | build
+	$(CC) $(CFLAGS) -shared -fPIC -o $@ touch.c \
+	  $(shell pkg-config --cflags --libs libweston-15 weston)
 
 clean:
 	rm -rf build

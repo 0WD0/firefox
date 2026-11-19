@@ -24,7 +24,7 @@
   const state = {
     clicks: 0, doubles: 0, text: "", taken: "", scroll: 0, over: "",
     focus: "", escapes: 0, ups: 0, locked: false, selection: "", hash: "",
-    downs: 0, enters: "",
+    downs: 0, enters: "", pointer: "", zoom: 1,
   };
   const show = () => (document.title = JSON.stringify(state));
   const button = document.getElementById("button");
@@ -35,6 +35,9 @@
   document.documentElement.onmouseleave = () => ((state.over = "out"), show());
   button.onclick = () => (state.clicks++, show());
   addEventListener("mousedown", () => (state.downs++, show()));
+  addEventListener("pointerdown", event => ((state.pointer = event.pointerType), show()));
+  visualViewport.addEventListener(
+    "resize", () => ((state.zoom = Math.round(visualViewport.scale * 100) / 100), show()));
   button.ondblclick = () => (state.doubles++, show());
   field.oninput = () => {
     // The page has its own say: "!!" shouts what came before.
