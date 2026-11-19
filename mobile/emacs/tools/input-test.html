@@ -24,7 +24,7 @@
   const state = {
     clicks: 0, doubles: 0, text: "", taken: "", scroll: 0, over: "",
     focus: "", escapes: 0, ups: 0, locked: false, selection: "", hash: "",
-    downs: 0,
+    downs: 0, enters: "",
   };
   const show = () => (document.title = JSON.stringify(state));
   const button = document.getElementById("button");
@@ -56,6 +56,10 @@
     }
     if (event.key == "Escape") {
       state.escapes++;
+    }
+    if (event.key == "Enter") {
+      state.enters += (event.shiftKey ? "S-" : "") + (event.ctrlKey ? "C-" : "")
+        + "RET ";
     }
     show();
   });

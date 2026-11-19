@@ -48,9 +48,9 @@
 ;; A child frame shows the buffer in the field's place, inside the page,
 ;; where Gecko draws the frame's picture instead of the field's text (for
 ;; inputs and text areas); typing in the field types there, and the
-;; pointer over the field is the frame's.  The keys in
-;; `gecko-host-field-page-keys' still go to the page in insert state, for
-;; it to act on.  `gecko-host-leave-field' takes the focus off the field,
+;; pointer over the field is the frame's.  Return, with any modifiers,
+;; and the keys in `gecko-host-field-page-keys' still go to the page in
+;; insert state, for it to act on.  `gecko-host-leave-field' takes the focus off the field,
 ;; and `gecko-host-edit-field' shows the buffer in a window instead.
 ;;
 ;; `gecko-host-follow-hint', `gecko-host-back', `gecko-host-forward',
@@ -179,9 +179,11 @@ view last had there."
   "Non-nil while the page has the whole keyboard; `auto' if it took it.")
 
 (defun gecko-host-key ()
-  "Give the page the key that ran this command."
+  "Give the page the key that ran this command, as it was typed.
+That is before Emacs dropped a shift it had no binding for, say."
   (interactive)
-  (wayland-view-send-key gecko-host--view last-command-event))
+  (let ((keys (this-single-command-raw-keys)))
+    (wayland-view-send-key gecko-host--view (aref keys (1- (length keys))))))
 
 (defun gecko-host--keys (keys)
   "Give the page the keys KEYS, a key description."
@@ -298,6 +300,10 @@ to an end.  What scrolls is what can scroll that way nearest the focus."
     f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12)
   "Function keys the page gets in insert state.")
 
+(defconst gecko-host--function-key-modifiers
+  '(() (shift) (control) (meta) (control shift) (meta shift) (control meta))
+  "The modifiers that the page gets function keys with.")
+
 (defvar gecko-host-forward-map
   (let ((map (make-sparse-keymap))
         (exceptions (mapcar (lambda (key) (aref (key-parse key) 0))
@@ -308,8 +314,7 @@ to an end.  What scrolls is what can scroll that way nearest the focus."
                ;; C-[ is how a keymap spells meta.
                unless (or (memq event exceptions) (eq event ?\C-\[))
                do (define-key map (vector event) #'gecko-host-key)))
-    (dolist (modifiers '(() (shift) (control) (meta) (control shift)
-                         (meta shift) (control meta)))
+    (dolist (modifiers gecko-host--function-key-modifiers)
       (dolist (key gecko-host-function-keys)
         (define-key map (vector (event-convert-list `(,@modifiers ,key)))
                     #'gecko-host-key)))
@@ -361,12 +366,11 @@ It keeps it until a key bound to `gecko-host-leave-direct' in
 
 ;;;; The focused field
 
-(defcustom gecko-host-field-page-keys '("RET" "TAB" "<backtab>")
-  "Keys that go to the page in insert state in the copy of its field.
-The page acts on them: Return submits a form or sends a message, Tab
-moves on to the next field.  What they do to the text comes back to the
-copy.  In a field of one line the up and down arrows go too.  Set this
-before loading this file."
+(defcustom gecko-host-field-page-keys '("TAB" "<backtab>")
+  "Keys besides Return that go to the page in insert state in the copy
+of its field.  The page acts on them: Tab moves on to the next field.
+What they do to the text comes back to the copy.  In a field of one line
+the up and down arrows go too.  Set this before loading this file."
   :type '(repeat key))
 
 (defcustom gecko-host-field-in-page t
@@ -605,6 +609,14 @@ The copy goes on in the Evil state the page's buffer was in."
 (dolist (key gecko-host-field-page-keys)
   (evil-define-key* 'insert gecko-host-field-mode-map
     (key-parse key) #'gecko-host-key))
+
+;; Return, whatever the modifiers, does what the page says: no standard
+;; does, and pages differ.  Text areas break the line, chat pages send on
+;; Return and break it on S-RET, others submit on C-RET.  Emacs's own
+;; commands that insert a newline put it in the copy as it is.
+(dolist (modifiers gecko-host--function-key-modifiers)
+  (evil-define-key* 'insert gecko-host-field-mode-map
+    (vector (event-convert-list `(,@modifiers return))) #'gecko-host-key))
 
 (let ((one-line `(menu-item "" gecko-host-key
                             :filter ,(lambda (command)

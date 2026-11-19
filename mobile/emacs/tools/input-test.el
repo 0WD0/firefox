@@ -233,6 +233,10 @@ The Emacs frame is taken to be in the corner of the output."
        . nil)))
     ((input-test--feed ?k ?l)
      (((input-test--page "text") . "x 中kl") ((input-test--field) . "x 中kl")))
+    ;; Return goes to the page, with its modifiers.
+    ((input-test--feed 'S-return 'C-return 'return)
+     (((input-test--page "enters") . "S-RET C-RET RET ")
+      ((input-test--field) . "x 中kl")))
     ((input-test--screenshot "in-page")
      ())
     ;; Evil's normal state in the field, and back to the page.
