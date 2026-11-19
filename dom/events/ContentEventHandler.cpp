@@ -43,6 +43,7 @@
 #include "nsLayoutUtils.h"
 #include "nsPresContext.h"
 #include "nsQueryObject.h"
+#include "nsTextControlFrame.h"
 #include "nsTextFrame.h"
 
 // Work around conflicting define in rpcndr.h
@@ -2860,6 +2861,29 @@ nsresult ContentEventHandler::OnQueryEditorRect(
             editContext->GetControlBounds()) {
       aEvent->mReply->mRect = *controlBounds;
       MOZ_ASSERT(aEvent->Succeeded());
+      return NS_OK;
+    }
+  }
+
+  // The editor root of a text control is only the line of its text; what
+  // shows the text is the text control's content box.  An input method that
+  // draws the field itself (the Emacs host) draws there.
+  for (nsIFrame* frame = mRootElement->GetPrimaryFrame(); frame;
+       frame = frame->GetParent()) {
+    if (nsTextControlFrame* textControl = do_QueryFrame(frame)) {
+      nsRect rect = textControl->GetContentRectRelativeToSelf();
+      if (NS_WARN_IF(
+              NS_FAILED(ConvertToRootRelativeOffset(textControl, rect)))) {
+        return NS_ERROR_FAILURE;
+      }
+      // Its size does not change with where it is, as an outside rect's
+      // would, for the host draws it at that size.
+      const float appUnits = textControl->PresContext()->AppUnitsPerDevPixel();
+      aEvent->mReply->mRect = LayoutDeviceIntRect(
+          NSToIntRound(rect.x / appUnits), NSToIntRound(rect.y / appUnits),
+          NSToIntRound(rect.width / appUnits),
+          NSToIntRound(rect.height / appUnits));
+      EnsureNonEmptyRect(aEvent->mReply->mRect);
       return NS_OK;
     }
   }
