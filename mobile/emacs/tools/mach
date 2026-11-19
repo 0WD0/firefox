@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run mach for the Emacs front-end build:  mobile/emacs/tools/mach build
+tools=$(dirname "$(realpath "$0")")
+top=$(realpath "$tools/../../..")
+export MOZCONFIG="$top/mobile/emacs/mozconfig"
+PATH="$tools/vcs:$PATH" exec "$top/mach" "$@"
