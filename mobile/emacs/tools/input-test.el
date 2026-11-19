@@ -15,7 +15,7 @@
 ;; compositor's.
 ;;
 ;;     HOST_LOAD_PATH=EVIL frames/check.py OUT emacs EMACS \
-;;       file://.../input-test.html 130 \
+;;       file://.../input-test.html 150 \
 ;;       '(progn (setq input-test-out "OUT/input") (load ".../input-test.el"))'
 ;;
 ;; The virtual keyboard brings a keymap of its own, which stays Emacs's
@@ -36,6 +36,8 @@
 (setopt gecko-host-field-in-page nil)
 ;; The user's choice of key, for the test.
 (define-key gecko-host-direct-map (kbd "C-M-q") #'gecko-host-leave-direct)
+;; As in configurations that number the lines of text.
+(add-hook 'text-mode-hook #'display-line-numbers-mode)
 ;; Labels a, b, c, d for the button, the lock, the field and the link.
 (setq gecko-host-hint-chars "abcdefgh")
 
@@ -220,7 +222,15 @@ The Emacs frame is taken to be in the corner of the output."
             (input-test--click 100 95))
      (((input-test--frame) . (300 . 30))
       ((eq (selected-frame) gecko-host--field-frame) . t)
-      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . insert)))
+      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . insert)
+      ;; In the field's colors, without line numbers.
+      ((face-attribute 'default :foreground gecko-host--field-frame)
+       . "#123456")
+      ((face-attribute 'default :background gecko-host--field-frame)
+       . "#fffbe6")
+      ((frame-parameter gecko-host--field-frame 'cursor-color) . "#c00000")
+      ((buffer-local-value 'display-line-numbers (gecko-host--field-buffer))
+       . nil)))
     ((input-test--feed ?k ?l)
      (((input-test--page "text") . "x 中kl") ((input-test--field) . "x 中kl")))
     ((input-test--screenshot "in-page")

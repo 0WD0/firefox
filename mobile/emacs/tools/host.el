@@ -384,7 +384,10 @@ key by key."
   (unless (buffer-live-p gecko-host--field-buffer)
     (with-current-buffer (setq gecko-host--field-buffer
                                (get-buffer-create "*gecko field*"))
-      (gecko-host-field-mode)))
+      (gecko-host-field-mode)
+      ;; It is the page's field, not a document, whatever the hooks of
+      ;; text modes turn on.
+      (display-line-numbers-mode -1)))
   gecko-host--field-buffer)
 
 (defun gecko-host--field-selection ()
@@ -464,7 +467,8 @@ key by key."
         (gecko-host--field-select anchor focus))))))
 
 (defvar gecko-host--box nil
-  "Where the field is, as (GENERATION X Y WIDTH HEIGHT).")
+  "Where the field is and its colors, as
+(GENERATION X Y WIDTH HEIGHT COLOR BACKGROUND CARET).")
 
 (defun gecko-host--field-box (&rest box)
   "Follow the field to where BOX says it is; see `wayland-view-listen'."
@@ -474,7 +478,7 @@ key by key."
 
 (defun gecko-host--show-field-frame ()
   "Put the frame of the field's copy in the field's place, as large as it."
-  (pcase-let ((`(,generation ,_x ,_y ,width ,height) gecko-host--box))
+  (pcase-let ((`(,generation ,_x ,_y ,width ,height . ,look) gecko-host--box))
     (if (not (and gecko-host-field-in-page
                   (eql generation (buffer-local-value 'gecko-host--generation
                                                       (gecko-host--field-buffer)))
@@ -501,6 +505,15 @@ key by key."
             (set-window-dedicated-p window t)
             (set-window-parameter window 'mode-line-format 'none)
             (set-window-parameter window 'header-line-format 'none)))
+        ;; It has the field's colors, as the page would draw it.
+        (unless (equal (frame-parameter gecko-host--field-frame
+                                        'gecko-host-look)
+                       look)
+          (pcase-let ((`(,color ,background ,caret) look))
+            (set-frame-parameter gecko-host--field-frame 'gecko-host-look look)
+            (set-face-attribute 'default gecko-host--field-frame
+                                :foreground color :background background)
+            (set-frame-parameter gecko-host--field-frame 'cursor-color caret)))
         (set-frame-size gecko-host--field-frame width height t)
         (unless (eql (frame-parameter gecko-host--field-frame 'gecko-host-field)
                      generation)
