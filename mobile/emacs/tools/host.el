@@ -38,13 +38,22 @@
 ;; fullscreen page is in insert state and a page that holds the pointer
 ;; has the whole keyboard.
 ;;
+;; The text field that has the page's focus, unless it is a password
+;; field, has a copy in the buffer *gecko field*, which Gecko keeps in step
+;; with the field both ways.  There it is Emacs's text: Evil, input
+;; methods and every editing command work on it, and the field follows.
+;; The keys in `gecko-host-field-page-keys' still go to the page in insert
+;; state, for it to act on.  `gecko-host-edit-field' shows the buffer.
+;;
 ;; `gecko-host-follow-hint', `gecko-host-back', `gecko-host-forward',
-;; `gecko-host-open', `gecko-host-direct' and `gecko-host-send-next-key'
-;; have no keys; the rest of the commands of a page are Appkit actions.
+;; `gecko-host-open', `gecko-host-direct', `gecko-host-send-next-key' and
+;; `gecko-host-edit-field' have no keys; the rest of the commands of a page
+;; are Appkit actions.
 
 ;;; Code:
 
 (require 'cl-lib)
+(require 'delsel)
 (require 'evil)
 
 (declare-function appkit-bindings-define "appkit-bindings" (keymap-symbol context &rest actions))
@@ -68,6 +77,7 @@
 (defvar gecko-host--connection nil "The control channel to Gecko.")
 (defvar gecko-host--buffer nil "The buffer whose window shows the session.")
 (defvar gecko-host--view nil "The session's view number, once it is open.")
+(defvar gecko-host--field-buffer nil "The buffer with the copy of the field.")
 (defvar gecko-host--size nil "The session's size as (WIDTH . HEIGHT).")
 (defvar gecko-host--focused nil "Whether the session has the keyboard.")
 (defvar gecko-host--callbacks (make-hash-table)
@@ -86,16 +96,15 @@
 ;;;; The view
 
 (defun gecko-host--window-size ()
-  "Return (WINDOW WIDTH . HEIGHT) of the session's window, or nil."
+  "Return (WIDTH . HEIGHT) of the session's window, or nil."
   (when-let* ((window (get-buffer-window gecko-host--buffer t)))
-    (cons window (cons (window-body-width window t)
-                       (window-body-height window t)))))
+    (cons (window-body-width window t) (window-body-height window t))))
 
 (defun gecko-host--place (&rest _)
   "Keep the view as large as the session's window, and the session too."
   (when gecko-host--view
     (pcase (gecko-host--window-size)
-      (`(,window . ,(and size `(,width . ,height)))
+      ((and size `(,width . ,height))
        (unless (equal gecko-host--size size)
          (setq gecko-host--size size)
          ;; The view is the buffer's one character; redisplay puts it
@@ -108,14 +117,17 @@
                         :width ,width :height ,height))))
          (gecko-host--send `((t . "resize") (id . "s1")
                              (width . ,width) (height . ,height))))
-       (let ((focused (eq window (selected-window))))
+       ;; Editing the copy of its field is working in the page too.
+       (let ((focused (and (memq (window-buffer) (list gecko-host--buffer
+                                                       gecko-host--field-buffer))
+                           t)))
          (unless (eq focused gecko-host--focused)
            (setq gecko-host--focused focused)
            ;; The keyboard is no longer the page's when its window is not.
            (unless focused
              (gecko-host-leave-direct))
            (gecko-host--event "GeckoView:SetFocused"
-                              `((focused . ,(or focused :false))))))))))
+                              `((focused . ,(gecko-host--bool focused))))))))))
 
 ;;;; The keyboard
 
@@ -316,6 +328,143 @@ It keeps it until a key bound to `gecko-host-leave-direct' in
     (wayland-view-grab-keyboard nil nil)
     (setq gecko-host--direct nil)
     (force-mode-line-update t)))
+
+;;;; The focused field
+
+(defcustom gecko-host-field-page-keys '("RET" "TAB" "<backtab>")
+  "Keys that go to the page in insert state in the copy of its field.
+The page acts on them: Return submits a form or sends a message, Tab
+moves on to the next field.  What they do to the text comes back to the
+copy.  In a field of one line the up and down arrows go too.  Set this
+before loading this file."
+  :type '(repeat key))
+
+(defvar-local gecko-host--generation nil
+  "The generation of the field the buffer is a copy of; nil if it has gone.")
+(defvar-local gecko-host--serial 0
+  "The serial number of Emacs's last edit or selection in the field.")
+(defvar-local gecko-host--multiline nil "Whether the field has lines.")
+(defvar-local gecko-host--told nil
+  "The field's selection as (ANCHOR . FOCUS), as the page has it lately.")
+(defvar gecko-host--applying nil "Non-nil while the copy takes the page's changes.")
+
+(defun gecko-host--field-buffer ()
+  (unless (buffer-live-p gecko-host--field-buffer)
+    (with-current-buffer (setq gecko-host--field-buffer
+                               (get-buffer-create "*gecko field*"))
+      (gecko-host-field-mode)))
+  gecko-host--field-buffer)
+
+(defun gecko-host--field-selection ()
+  "Return the buffer's selection as (ANCHOR . FOCUS), counted from 0."
+  (cond ((evil-visual-state-p)
+         (let ((beginning (1- evil-visual-beginning))
+               (end (1- evil-visual-end)))
+           (if (< (point) (mark)) (cons end beginning) (cons beginning end))))
+        ((region-active-p) (cons (1- (mark)) (1- (point))))
+        (t (cons (1- (point)) (1- (point))))))
+
+(defun gecko-host--field-changed (beginning end old-length)
+  "Make the page's field what the buffer became."
+  (when (and gecko-host--generation (not gecko-host--applying))
+    (wayland-view-field-edit gecko-host--view gecko-host--generation
+                             (cl-incf gecko-host--serial)
+                             (1- beginning) (+ beginning old-length -1)
+                             (buffer-substring-no-properties beginning end))
+    ;; The page's caret goes after the new text.
+    (setq gecko-host--told (cons (1- end) (1- end)))))
+
+(defun gecko-host--field-moved ()
+  "Give the page's field the buffer's selection after a command."
+  (when gecko-host--generation
+    (let ((selection (gecko-host--field-selection)))
+      (unless (equal selection gecko-host--told)
+        (setq gecko-host--told selection)
+        (wayland-view-field-select gecko-host--view gecko-host--generation
+                                   (cl-incf gecko-host--serial)
+                                   (car selection) (cdr selection))))))
+
+(defun gecko-host--field-select (anchor focus)
+  "Take the page's selection from ANCHOR to FOCUS, counted from 0."
+  (setq gecko-host--told (cons anchor focus))
+  (goto-char (1+ focus))
+  (dolist (window (get-buffer-window-list nil nil t))
+    (set-window-point window (point)))
+  ;; Typing replaces what the page selected, such as a completion it
+  ;; offers.
+  (if (and (/= anchor focus) (evil-insert-state-p))
+      (set-mark (1+ anchor))
+    (deactivate-mark)))
+
+(defun gecko-host--field (generation serial start end text anchor focus flags)
+  "Follow the page's field into its copy; see `wayland-view-listen'."
+  (with-current-buffer (gecko-host--field-buffer)
+    (let ((inhibit-read-only t)
+          (gecko-host--applying t))
+      (cond
+       ((memq 'gone flags)
+        (when (eql generation gecko-host--generation)
+          (setq gecko-host--generation nil
+                buffer-read-only t)))
+       ((memq 'new flags)
+        (setq gecko-host--generation generation
+              gecko-host--serial 0
+              gecko-host--multiline (and (memq 'multiline flags) t)
+              buffer-read-only nil)
+        (erase-buffer)
+        (insert text)
+        (buffer-disable-undo)
+        (buffer-enable-undo)
+        (gecko-host--field-select anchor focus))
+       ((not (eql generation gecko-host--generation)))
+       ;; This leaves out edits on their way to the page; ask for what the
+       ;; page made of them.
+       ((/= serial gecko-host--serial)
+        (wayland-view-field-resync gecko-host--view generation
+                                   gecko-host--serial))
+       (t
+        (if (memq 'whole flags)
+            (replace-region-contents (point-min) (point-max) text)
+          (replace-region-contents (1+ start) (1+ end) text))
+        (gecko-host--field-select anchor focus))))))
+
+(defun gecko-host-edit-field ()
+  "Edit the field that has the page's focus in its copy.
+The copy goes on in the Evil state the page's buffer was in."
+  (interactive)
+  (let ((state (buffer-local-value 'evil-state gecko-host--buffer)))
+    (unless (buffer-local-value 'gecko-host--generation
+                                (gecko-host--field-buffer))
+      (user-error "No field in the page has the focus"))
+    (pop-to-buffer gecko-host--field-buffer)
+    (evil-change-state state)))
+
+(defvar-keymap gecko-host-field-mode-map
+  :doc "Keymap of the copy of the page's field.")
+
+;; Escape in normal state closes what the page shows, as in its buffer.
+(evil-define-key* 'normal gecko-host-field-mode-map
+  [remap evil-force-normal-state]
+  (lambda () (interactive) (gecko-host--keys "<escape>")))
+
+(dolist (key gecko-host-field-page-keys)
+  (evil-define-key* 'insert gecko-host-field-mode-map
+    (key-parse key) #'gecko-host-key))
+
+(let ((one-line `(menu-item "" gecko-host-key
+                            :filter ,(lambda (command)
+                                       (unless gecko-host--multiline command)))))
+  (evil-define-key* 'insert gecko-host-field-mode-map
+    [up] one-line [down] one-line))
+
+(define-derived-mode gecko-host-field-mode text-mode "Gecko field"
+  "Major mode of the copy of the text field that has the page's focus."
+  (setq buffer-read-only t)
+  (add-hook 'after-change-functions #'gecko-host--field-changed nil t)
+  (add-hook 'post-command-hook #'gecko-host--field-moved nil t)
+  ;; Typing replaces the selection, as in the page.
+  (setq-local delete-selection-mode t)
+  (add-hook 'pre-command-hook #'delete-selection-pre-hook nil t))
 
 ;;;; Browsing
 
@@ -546,7 +695,9 @@ direct input to give it the keyboard"))))
      (gecko-host--focus editable change user))
     (`(xwidget-event screen ,(pred (eql gecko-host--view)) ,fullscreen
                      ,locked)
-     (gecko-host--screen fullscreen locked))))
+     (gecko-host--screen fullscreen locked))
+    (`(xwidget-event field ,(pred (eql gecko-host--view)) . ,field)
+     (apply #'gecko-host--field field))))
 
 (define-key special-event-map [xwidget-event] #'gecko-host-view-event)
 
@@ -607,7 +758,7 @@ direct input to give it the keyboard"))))
       (gecko-host--receive (json-parse-string line)))))
 
 (defun gecko-host--connected (url)
-  (pcase-let ((`(,_window ,width . ,height) (gecko-host--window-size)))
+  (pcase-let ((`(,width . ,height) (gecko-host--window-size)))
     (gecko-host--send `((t . "open") (id . "s1")
                         (width . ,width) (height . ,height)
                         (initData . ((settings . ,gecko-host-settings)

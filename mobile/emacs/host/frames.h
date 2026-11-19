@@ -10,7 +10,8 @@
    shows it on a surface of its own.  The host in turn sends what its
    pointer does over that surface and the keys it gives the view, and Gecko
    says which pointer shape the page wants there and what has the view's
-   keyboard focus.
+   keyboard focus.  Both sides edit the focused text field, of which the
+   host keeps a copy.
 
    Transport: a SOCK_SEQPACKET Unix socket.  The host listens on the path in
    the environment variable EMACS_GECKO_FRAMES and Gecko connects.  Every
@@ -42,6 +43,11 @@ enum {
   /* Gecko to host.  */
   EMACS_VIEW_FOCUS = 11,
   EMACS_VIEW_SCREEN = 12,
+  EMACS_FIELD = 13,
+  /* Host to Gecko.  */
+  EMACS_FIELD_EDIT = 14,
+  EMACS_FIELD_SELECT = 15,
+  EMACS_FIELD_RESYNC = 16,
 };
 
 #define EMACS_FRAME_MAX_PLANES 4
@@ -181,6 +187,77 @@ struct emacs_view_screen {
   uint32_t view;
   uint32_t fullscreen;
   uint32_t pointer_locked;
+};
+
+/* The text field that has a view's keyboard focus, other than a password
+   field, has a copy in the host, which both sides edit.  Positions count
+   characters (Unicode code points) from 0; text is UTF-8 filling the rest
+   of its packet, without a terminating NUL.
+
+   GENERATION names one field's stay in focus.  SERIAL numbers the host's
+   edits and selections in it from 1.  Gecko keeps a model of the host's
+   copy: what it last told the host, changed by each of the host's edits
+   since.  Whenever the field comes to differ from that model, by the
+   page's doing or because an edit did not take, Gecko sends the
+   difference.  It applies to the host's copy as it was after edit SERIAL;
+   a host that has edited since asks for the whole of the model again.
+
+   In EMACS_FIELD, the characters from START to END of the model are now
+   TEXT, and the field's selection runs from ANCHOR to FOCUS of the new
+   text.  Text too long for one packet comes in several that repeat the
+   rest, all but the last marked MORE.  */
+enum {
+  /* A field got the focus: TEXT is all of it, and SERIAL starts at 0.  */
+  EMACS_FIELD_NEW = 1,
+  /* With NEW: the field has lines, as a text area does.  */
+  EMACS_FIELD_MULTILINE = 2,
+  /* TEXT is all of the model, as the host asked for it.  */
+  EMACS_FIELD_WHOLE = 4,
+  EMACS_FIELD_MORE = 8,
+  /* The field lost the focus.  */
+  EMACS_FIELD_GONE = 16,
+};
+#define EMACS_FIELD_TEXT_MAX 32768
+struct emacs_field {
+  uint32_t type;
+  uint32_t view;
+  uint32_t generation;
+  uint32_t serial;
+  uint32_t start, end;
+  uint32_t anchor, focus;
+  uint32_t flags;
+  char text[EMACS_FIELD_TEXT_MAX];
+};
+
+/* The host's copy of field GENERATION of VIEW changed: the characters from
+   START to END are now TEXT, and the caret is after it.  Long text comes
+   in several packets, all but the last marked MORE.  */
+struct emacs_field_edit {
+  uint32_t type;
+  uint32_t view;
+  uint32_t generation;
+  uint32_t serial;
+  uint32_t start, end;
+  uint32_t more;
+  char text[EMACS_FIELD_TEXT_MAX];
+};
+
+/* The host's selection in its copy runs from ANCHOR to FOCUS.  */
+struct emacs_field_select {
+  uint32_t type;
+  uint32_t view;
+  uint32_t generation;
+  uint32_t serial;
+  uint32_t anchor, focus;
+};
+
+/* The host edited its copy after an EMACS_FIELD that did not count those
+   edits, up to SERIAL: Gecko answers with the whole model.  */
+struct emacs_field_resync {
+  uint32_t type;
+  uint32_t view;
+  uint32_t generation;
+  uint32_t serial;
 };
 
 #endif /* mozilla_emacs_frames_h */

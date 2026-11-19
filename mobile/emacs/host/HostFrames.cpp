@@ -7,6 +7,7 @@
 #include <gdk/gdkkeysyms-compat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <memory>
 #include <unordered_map>
 
 #include "frames.h"
@@ -17,6 +18,7 @@
 #include "mozilla/TextEvents.h"
 #include "mozilla/TextUtils.h"
 #include "mozilla/TimeStamp.h"
+#include "mozilla/Utf16.h"
 #include "mozilla/ClearOnShutdown.h"
 #include "mozilla/StaticPtr.h"
 #include "mozilla/dom/MouseEventBinding.h"
@@ -33,6 +35,7 @@
 #include "mozilla/widget/DMABufSurface.h"
 #include "mozilla/widget/HeadlessWidget.h"
 #include "mozilla/widget/WaylandBuffer.h"
+#include "nsITimer.h"
 #include "nsThreadUtils.h"
 #include "prenv.h"
 
@@ -237,8 +240,62 @@ static uint32_t PrintableKeyCodeOf(CodeNameIndex aCode, char32_t aText) {
   return 0;
 }
 
+// The UTF-16 offset of the code point at CODE_POINTS in TEXT, or TEXT's
+// length past its end.
+static uint32_t ToUTF16(const nsAString& aText, uint32_t aCodePoints) {
+  const uint32_t length = aText.Length();
+  uint32_t offset = 0;
+  for (; aCodePoints && offset < length; aCodePoints--) {
+    offset += offset + 1 < length && IsSurrogatePair(aText[offset],
+                                                          aText[offset + 1])
+                  ? 2
+                  : 1;
+  }
+  return offset;
+}
+
+// How many code points there are before the UTF-16 OFFSET in TEXT.
+static uint32_t ToCodePoints(const nsAString& aText, uint32_t aOffset) {
+  aOffset = std::min<uint32_t>(aOffset, aText.Length());
+  uint32_t count = aOffset;
+  for (uint32_t i = 1; i < aOffset; i++) {
+    count -= IsSurrogatePair(aText[i - 1], aText[i]);
+  }
+  return count;
+}
+
+static RefPtr<TextEventDispatcher> BeginInput(HeadlessWidget* aWidget) {
+  RefPtr<TextEventDispatcher> dispatcher = aWidget->GetTextEventDispatcher();
+  return NS_SUCCEEDED(dispatcher->BeginNativeInputTransaction()) ? dispatcher
+                                                                 : nullptr;
+}
+
+// The text and selection of the field focused in WIDGET, in UTF-16.  In a
+// session window they come from the content cache of its remote browser.
+static bool QueryField(HeadlessWidget* aWidget, nsString& aText,
+                       uint32_t& aAnchor, uint32_t& aFocus) {
+  WidgetQueryContentEvent text(true, eQueryTextContent, aWidget);
+  text.InitForQueryTextContent(0, UINT32_MAX);
+  aWidget->DispatchEvent(&text);
+  if (text.Failed()) {
+    return false;
+  }
+  aText = text.mReply->DataRef();
+  WidgetQueryContentEvent selection(true, eQuerySelectedText, aWidget);
+  aWidget->DispatchEvent(&selection);
+  if (selection.DidNotFindSelection()) {
+    aAnchor = aFocus = aText.Length();
+  } else {
+    aAnchor = selection.mReply->AnchorOffset();
+    aFocus = selection.mReply->FocusOffset();
+  }
+  return true;
+}
+
 // The host is the keyboard of every view, and its input method too: this
 // is the native input context that their key events and text come from.
+// As an input method, it keeps a copy of the text field that has the focus
+// (there is one at a time); see emacs_field in frames.h.
 class HostKeyboard final : public TextEventDispatcherListener {
  public:
   NS_DECL_ISUPPORTS
@@ -255,12 +312,15 @@ class HostKeyboard final : public TextEventDispatcherListener {
   static void Key(const emacs_key& aKey);
   static void Text(uint32_t aView, const nsACString& aText);
 
-  NS_IMETHOD NotifyIME(TextEventDispatcher*,
-                       const IMENotification&) override {
-    return NS_OK;
-  }
+  void Edit(uint32_t aView, uint32_t aGeneration, uint32_t aSerial,
+            uint32_t aStart, uint32_t aEnd, const nsACString& aText);
+  void Select(const emacs_field_select& aSelect);
+  void Resync(const emacs_field_resync& aResync);
+
+  NS_IMETHOD NotifyIME(TextEventDispatcher* aDispatcher,
+                       const IMENotification& aNotification) override;
   NS_IMETHOD_(IMENotificationRequests) GetIMENotificationRequests() override {
-    return IMENotificationRequests();
+    return IMENotificationRequests{IMENotificationRequest::TextChange};
   }
   NS_IMETHOD_(void) OnRemovedFrom(TextEventDispatcher*) override {}
   NS_IMETHOD_(void)
@@ -270,11 +330,29 @@ class HostKeyboard final : public TextEventDispatcherListener {
  private:
   ~HostKeyboard() = default;
 
-  static RefPtr<TextEventDispatcher> Begin(HeadlessWidget* aWidget) {
-    RefPtr<TextEventDispatcher> dispatcher = aWidget->GetTextEventDispatcher();
-    return NS_SUCCEEDED(dispatcher->BeginNativeInputTransaction()) ? dispatcher
-                                                                   : nullptr;
-  }
+  void Focus(HeadlessWidget* aWidget);
+  void Blur();
+  void Sync();
+  void PostSync();
+  void CheckLater();
+  void Send(uint32_t aStart, uint32_t aEnd, const nsAString& aText,
+            uint32_t aFlags);
+  RefPtr<TextEventDispatcher> FieldInput(uint32_t aView, uint32_t aGeneration,
+                                         uint32_t aSerial);
+
+  // The field's view, 0 when no field is copied.
+  uint32_t mView = 0;
+  uint32_t mGeneration = 0;
+  // The host's last edit or selection.
+  uint32_t mSerial = 0;
+  // The model of the host's copy and of its selection, in UTF-16.
+  nsString mModel;
+  uint32_t mAnchor = 0;
+  uint32_t mFocus = 0;
+  bool mSyncPosted = false;
+  // Edits the page refused change nothing it would tell of; this looks
+  // again once the host has been quiet for a while.
+  nsCOMPtr<nsITimer> mCheck;
 };
 
 NS_IMPL_ISUPPORTS(HostKeyboard, TextEventDispatcherListener,
@@ -282,7 +360,7 @@ NS_IMPL_ISUPPORTS(HostKeyboard, TextEventDispatcherListener,
 
 void HostKeyboard::Key(const emacs_key& aKey) {
   RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(aKey.view);
-  RefPtr<TextEventDispatcher> dispatcher = widget ? Begin(widget) : nullptr;
+  RefPtr<TextEventDispatcher> dispatcher = widget ? BeginInput(widget) : nullptr;
   if (!dispatcher) {
     return;
   }
@@ -317,7 +395,7 @@ void HostKeyboard::Key(const emacs_key& aKey) {
 
 void HostKeyboard::Text(uint32_t aView, const nsACString& aText) {
   RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(aView);
-  RefPtr<TextEventDispatcher> dispatcher = widget ? Begin(widget) : nullptr;
+  RefPtr<TextEventDispatcher> dispatcher = widget ? BeginInput(widget) : nullptr;
   if (!dispatcher) {
     return;
   }
@@ -339,8 +417,8 @@ class FrameChannel final {
   void Send(uint32_t aView, DMABufSurface* aSurface);
   void SendCursor(uint32_t aView, const char* aName);
   template <typename Packet>
-  void SendPacket(const Packet& aPacket) {
-    send(mSocket, &aPacket, sizeof(aPacket), MSG_NOSIGNAL);
+  void SendPacket(const Packet& aPacket, size_t aSize = sizeof(Packet)) {
+    send(mSocket, &aPacket, aSize, MSG_NOSIGNAL);
   }
 
  private:
@@ -443,7 +521,12 @@ void FrameChannel::Read() {
     PointerPacket pointer;
     emacs_key key;
     emacs_text text;
+    emacs_field_edit edit;
+    emacs_field_select select;
+    emacs_field_resync resync;
   } packet;
+  // The parts of a long edit so far.
+  nsCString edit;
   ssize_t size;
   while ((size = recv(mSocket, &packet, sizeof(packet), 0)) > 0) {
     switch (packet.type) {
@@ -473,6 +556,34 @@ void FrameChannel::Read() {
             }));
         break;
       }
+      case EMACS_FIELD_EDIT: {
+        edit.Append(packet.edit.text, size - offsetof(emacs_field_edit, text));
+        if (packet.edit.more) {
+          break;
+        }
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "HostKeyboard::Edit",
+            [view = packet.edit.view, generation = packet.edit.generation,
+             serial = packet.edit.serial, start = packet.edit.start,
+             end = packet.edit.end, text = std::move(edit)] {
+              HostKeyboard::Get()->Edit(view, generation, serial, start, end,
+                                        text);
+            }));
+        edit.Truncate();
+        break;
+      }
+      case EMACS_FIELD_SELECT:
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "HostKeyboard::Select", [select = packet.select] {
+              HostKeyboard::Get()->Select(select);
+            }));
+        break;
+      case EMACS_FIELD_RESYNC:
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "HostKeyboard::Resync", [resync = packet.resync] {
+              HostKeyboard::Get()->Resync(resync);
+            }));
+        break;
     }
   }
 }
@@ -494,6 +605,216 @@ void FrameChannel::Release(uint32_t aBuffer) {
   nsCOMPtr<nsIThread> thread = wr::RenderThread::GetRenderThread();
   thread->Dispatch(NS_NewRunnableFunction(
       "FrameChannel::Release", [surface = std::move(surface)] {}));
+}
+
+NS_IMETHODIMP HostKeyboard::NotifyIME(TextEventDispatcher* aDispatcher,
+                                      const IMENotification& aNotification) {
+  // Querying the field has to wait until IME state is settled, and the
+  // host hears of a field only after the view says what has the focus.
+  RefPtr<HeadlessWidget> widget =
+      static_cast<HeadlessWidget*>(aDispatcher->GetWidget());
+  switch (aNotification.mMessage) {
+    case NOTIFY_IME_OF_FOCUS:
+      NS_DispatchToCurrentThread(NS_NewRunnableFunction(
+          "HostKeyboard::Focus", [widget] { Get()->Focus(widget); }));
+      break;
+    case NOTIFY_IME_OF_BLUR:
+      NS_DispatchToCurrentThread(NS_NewRunnableFunction(
+          "HostKeyboard::Blur", [view = widget->HostView()] {
+            if (Get()->mView == view) {
+              Get()->Blur();
+            }
+          }));
+      break;
+    case NOTIFY_IME_OF_TEXT_CHANGE:
+    case NOTIFY_IME_OF_SELECTION_CHANGE:
+      if (widget->HostView() == mView) {
+        PostSync();
+      }
+      break;
+    default:
+      break;
+  }
+  return NS_OK;
+}
+
+void HostKeyboard::Focus(HeadlessWidget* aWidget) {
+  if (aWidget->Destroyed()) {
+    return;
+  }
+  const InputContext context = aWidget->GetInputContext();
+  // Password fields stay in the page.
+  if (context.mIMEState.mEnabled == IMEEnabled::Password ||
+      context.mHTMLInputType.EqualsLiteral("password") ||
+      !QueryField(aWidget, mModel, mAnchor, mFocus)) {
+    if (mView) {
+      Blur();
+    }
+    return;
+  }
+  mView = aWidget->HostView();
+  mGeneration++;
+  mSerial = 0;
+  // Text areas and editable elements have lines, inputs do not.
+  const bool multiline = context.mHTMLInputType.IsEmpty() ||
+                         context.mHTMLInputType.EqualsLiteral("textarea");
+  Send(0, 0, mModel,
+       EMACS_FIELD_NEW | (multiline ? EMACS_FIELD_MULTILINE : 0));
+}
+
+void HostKeyboard::Blur() {
+  Send(0, 0, u""_ns, EMACS_FIELD_GONE);
+  mView = 0;
+  mModel.Truncate();
+  if (mCheck) {
+    mCheck->Cancel();
+  }
+}
+
+void HostKeyboard::PostSync() {
+  if (mSyncPosted) {
+    return;
+  }
+  mSyncPosted = true;
+  NS_DispatchToCurrentThread(
+      NS_NewRunnableFunction("HostKeyboard::Sync", [] { Get()->Sync(); }));
+}
+
+void HostKeyboard::CheckLater() {
+  if (mCheck) {
+    mCheck->Cancel();
+  }
+  NS_NewTimerWithCallback(
+      getter_AddRefs(mCheck), [](nsITimer*) { Get()->Sync(); }, 300,
+      nsITimer::TYPE_ONE_SHOT, "HostKeyboard::CheckLater"_ns);
+}
+
+// Tells the host how the field differs from the model, if it does.  Every
+// change the page tells of here includes those of all the host's edits it
+// was given, as the content process reports what an edit did before it
+// acknowledges it, and the content cache holds back reports until all is
+// acknowledged.
+void HostKeyboard::Sync() {
+  mSyncPosted = false;
+  RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(mView);
+  nsString text;
+  uint32_t anchor, focus;
+  if (!widget || !QueryField(widget, text, anchor, focus) ||
+      (text == mModel && anchor == mAnchor && focus == mFocus)) {
+    return;
+  }
+  // The changed middle, without cutting a surrogate pair in two.
+  const uint32_t shorter = std::min(text.Length(), mModel.Length());
+  uint32_t prefix = 0;
+  while (prefix < shorter && text[prefix] == mModel[prefix]) {
+    prefix++;
+  }
+  if (prefix && IsHighSurrogate(text[prefix - 1])) {
+    prefix--;
+  }
+  uint32_t suffix = 0;
+  while (suffix < shorter - prefix &&
+         text[text.Length() - 1 - suffix] ==
+             mModel[mModel.Length() - 1 - suffix]) {
+    suffix++;
+  }
+  if (suffix && IsLowSurrogate(text[text.Length() - suffix])) {
+    suffix--;
+  }
+  const uint32_t start = ToCodePoints(mModel, prefix);
+  const uint32_t end = ToCodePoints(mModel, mModel.Length() - suffix);
+  mModel = text;
+  mAnchor = anchor;
+  mFocus = focus;
+  Send(start, end, Substring(text, prefix, text.Length() - suffix - prefix),
+       0);
+}
+
+void HostKeyboard::Send(uint32_t aStart, uint32_t aEnd,
+                        const nsAString& aText, uint32_t aFlags) {
+  NS_ConvertUTF16toUTF8 text(aText);
+  auto packet = std::make_unique<emacs_field>();
+  packet->type = EMACS_FIELD;
+  packet->view = mView;
+  packet->generation = mGeneration;
+  packet->serial = mSerial;
+  packet->start = aStart;
+  packet->end = aEnd;
+  packet->anchor = ToCodePoints(mModel, mAnchor);
+  packet->focus = ToCodePoints(mModel, mFocus);
+  size_t offset = 0;
+  do {
+    size_t part = std::min<size_t>(text.Length() - offset, EMACS_FIELD_TEXT_MAX);
+    // Not in the middle of a character.
+    while (offset + part < text.Length() &&
+           (text[offset + part] & 0xc0) == 0x80) {
+      part--;
+    }
+    packet->flags =
+        aFlags | (offset + part < text.Length() ? EMACS_FIELD_MORE : 0);
+    memcpy(packet->text, text.get() + offset, part);
+    FrameChannel::Get().SendPacket(*packet, offsetof(emacs_field, text) + part);
+    offset += part;
+  } while (offset < text.Length());
+}
+
+RefPtr<TextEventDispatcher> HostKeyboard::FieldInput(uint32_t aView,
+                                                     uint32_t aGeneration,
+                                                     uint32_t aSerial) {
+  // What the host did to a field that has gone is moot.
+  if (aView != mView || aGeneration != mGeneration) {
+    return nullptr;
+  }
+  mSerial = aSerial;
+  CheckLater();
+  RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(mView);
+  return widget ? BeginInput(widget) : nullptr;
+}
+
+void HostKeyboard::Edit(uint32_t aView, uint32_t aGeneration,
+                        uint32_t aSerial, uint32_t aStart, uint32_t aEnd,
+                        const nsACString& aText) {
+  RefPtr<TextEventDispatcher> dispatcher =
+      FieldInput(aView, aGeneration, aSerial);
+  if (!dispatcher) {
+    return;
+  }
+  // The host counted in its copy, which the model is.
+  const uint32_t start = ToUTF16(mModel, aStart);
+  const uint32_t end = std::max(start, ToUTF16(mModel, aEnd));
+  NS_ConvertUTF8toUTF16 text(aText);
+  mModel.Replace(start, end - start, text);
+  mAnchor = mFocus = start + text.Length();
+  // As the user would: select what goes, then type over it or delete it.
+  dispatcher->DispatchSetSelectionEvent(start, end - start,
+                                        ExpandToClusterBoundary::No);
+  if (!text.IsEmpty()) {
+    (void)dispatcher->DispatchInsertTextCommandEvent(text);
+  } else if (end > start) {
+    (void)dispatcher->DispatchContentCommandEvent(eContentCommandDelete);
+  }
+}
+
+void HostKeyboard::Select(const emacs_field_select& aSelect) {
+  RefPtr<TextEventDispatcher> dispatcher =
+      FieldInput(aSelect.view, aSelect.generation, aSelect.serial);
+  if (!dispatcher) {
+    return;
+  }
+  mAnchor = ToUTF16(mModel, aSelect.anchor);
+  mFocus = ToUTF16(mModel, aSelect.focus);
+  dispatcher->DispatchSetSelectionEvent(
+      std::min(mAnchor, mFocus), std::max(mAnchor, mFocus) - std::min(mAnchor, mFocus),
+      ExpandToClusterBoundary::No,
+      mFocus < mAnchor ? RangeDirection::Reversed : RangeDirection::Normal);
+}
+
+void HostKeyboard::Resync(const emacs_field_resync& aResync) {
+  if (aResync.view != mView || aResync.generation != mGeneration) {
+    return;
+  }
+  mSerial = aResync.serial;
+  Send(0, ToCodePoints(mModel, mModel.Length()), mModel, EMACS_FIELD_WHOLE);
 }
 
 }  // namespace

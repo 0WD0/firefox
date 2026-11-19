@@ -33,7 +33,14 @@
   document.documentElement.onmouseleave = () => ((state.over = "out"), show());
   button.onclick = () => (state.clicks++, show());
   button.ondblclick = () => (state.doubles++, show());
-  field.oninput = () => ((state.text = field.value), show());
+  field.oninput = () => {
+    // The page has its own say: "!!" shouts what came before.
+    if (field.value.endsWith("!!")) {
+      field.value = field.value.slice(0, -2).toUpperCase();
+    }
+    state.text = field.value;
+    show();
+  };
   for (const type of ["focusin", "focusout"]) {
     addEventListener(type, () =>
       setTimeout(() => ((state.focus = document.activeElement.id), show())));

@@ -64,6 +64,17 @@ The Emacs frame is taken to be in the corner of the output."
 (defun input-test--state ()
   (buffer-local-value 'evil-state gecko-host--buffer))
 
+(defun input-test--field ()
+  "Return the copy of the page's field, or nil if it has no field."
+  (with-current-buffer (gecko-host--field-buffer)
+    (and gecko-host--generation (buffer-string))))
+
+(defmacro input-test--in-field (&rest body)
+  "Edit the copy of the page's field with BODY, as a command would."
+  `(with-current-buffer (gecko-host--field-buffer)
+     ,@body
+     (gecko-host--field-moved)))
+
 (defconst input-test-steps
   ;; (DOES EXPECTS): forms to evaluate, and an alist of forms and the
   ;; values they should have half a second later.
@@ -156,11 +167,37 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "hash") . "#there")))
     ;; Entering insert state goes back into the field used last.
     ((input-test--click 100 40)
-     (((input-test--page "focus") . "button")))
+     (((input-test--page "focus") . "button") ((input-test--field) . nil)))
     ((input-test--feed ?i)
      (((input-test--state) . insert) ((input-test--page "focus") . "field")))
     ((input-test--feed 'escape)
-     (((input-test--state) . normal)))
+     (((input-test--state) . normal) ((input-test--field) . "x 中")))
+    ;; The field's copy is Emacs's to edit, characters past the BMP too.
+    ((input-test--in-field (goto-char (point-max)) (insert "😀a"))
+     (((input-test--page "text") . "x 中😀a")))
+    ((input-test--in-field (delete-char -1) (insert "bc") (goto-char 3))
+     (((input-test--page "text") . "x 中😀bc")))
+    ;; What the page types comes back, where the copy's point put it.
+    ((wayland-view-send-key gecko-host--view ?Z)
+     (((input-test--page "text") . "x Z中😀bc") ((input-test--field) . "x Z中😀bc")))
+    ;; So does what the page makes of an edit.
+    ((input-test--in-field (goto-char (point-max)) (insert "!!"))
+     (((input-test--page "text") . "X Z中😀BC") ((input-test--field) . "X Z中😀BC")))
+    ;; Editing the copy in a window of its own, with Evil, keeps the page
+    ;; focused.
+    ((gecko-host-edit-field)
+     (((buffer-name (window-buffer)) . "*gecko field*") ((input-test--page "focus") . "field")))
+    ((input-test--feed ?A ?y ?o 'escape)
+     (((input-test--page "text") . "X Z中😀BCyo") (evil-state . normal)))
+    ((input-test--feed ?x ?0 ?d ?w)
+     (((input-test--page "text") . "Z中😀BCy")))
+    ((input-test--feed ?u)
+     (((input-test--page "text") . "X Z中😀BCy")))
+    ((input-test--in-field (erase-buffer) (insert "x 中"))
+     (((input-test--page "text") . "x 中")))
+    ((progn (quit-window)
+            (select-window (get-buffer-window gecko-host--buffer)))
+     (((input-test--page "focus") . "field") ((input-test--field) . "x 中")))
     ;; Back into the field, typed on the keyboard.
     ((input-test--feed ?i)
      (((input-test--state) . insert)))
@@ -174,7 +211,7 @@ The Emacs frame is taken to be in the corner of the output."
             (setq input-test--ups (input-test--page "ups")))
      ((gecko-host--direct . t)))
     ((input-test--wlrctl 'keyboard 'type "zz")
-     (((input-test--page "text") . "x 中okzz")
+     (((input-test--page "text") . "x 中okzz") ((input-test--field) . "x 中okzz")
       ((- (input-test--page "ups") input-test--ups) . 2)
       ((input-test--state) . normal)))
     ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
