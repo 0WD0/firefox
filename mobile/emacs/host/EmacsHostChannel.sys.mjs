@@ -17,7 +17,8 @@
  *   {t:"open", id, width, height, initData, private?}
  *   {t:"resize", id, width, height}
  *   {t:"close", id}
- *   {t:"command"|"scroll", id, ...}                 see EmacsCommandChild.sys.mjs
+ *   {t:"page", id, op, cb?, ...}                    an operation in the page,
+ *                                                   see EmacsCommandChild.sys.mjs
  *
  * The keyboard, the pointer and the input method do not come this way but
  * over the frame channel.
@@ -91,7 +92,10 @@ export class EmacsHostChannel {
       this.#toHost(dispatcher, event, data, callback);
     // The child only takes orders from here, so web pages may have it.
     ChromeUtils.registerWindowActor("EmacsCommand", {
-      child: { esModuleURI: "resource://gre/modules/EmacsCommandChild.sys.mjs" },
+      child: {
+        esModuleURI: "resource://gre/modules/EmacsCommandChild.sys.mjs",
+        events: { focusin: {} },
+      },
       safeForUntrustedWebProcess: true,
     });
   }
@@ -220,12 +224,19 @@ export class EmacsHostChannel {
           .get(`view:${message.id}`)
           .resizeTo(message.width, message.height);
         break;
-      case "command":
-      case "scroll": {
+      case "page": {
         const { browser } = this.#windows.get(`view:${message.id}`);
-        browser.browsingContext.currentWindowGlobal
-          .getActor("EmacsCommand")
-          .sendAsyncMessage(message.t, message);
+        const actor =
+          browser.browsingContext.currentWindowGlobal.getActor("EmacsCommand");
+        if (message.cb === undefined) {
+          actor.sendAsyncMessage(message.op, message);
+        } else {
+          actor.sendQuery(message.op, message).then(
+            data => this.#send({ t: "reply", cb: message.cb, ok: true, data }),
+            error =>
+              this.#send({ t: "reply", cb: message.cb, ok: false, data: `${error}` })
+          );
+        }
         break;
       }
       case "close": {
