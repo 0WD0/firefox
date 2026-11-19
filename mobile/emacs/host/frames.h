@@ -269,14 +269,16 @@ struct emacs_field_resync {
    text: the content box of a text control.
 
    EMACS_FIELD_BOX says where field GENERATION is in VIEW, in pixels of the
-   view's frames, when it gets the focus and whenever it moves or changes
-   size.  */
+   view's frames, and what colors it has, as 0xRRGGBB: of its text, of what
+   shows behind it, and of its caret.  Gecko sends it when the field gets
+   the focus and whenever it moves, changes size or changes colors.  */
 struct emacs_field_box {
   uint32_t type;
   uint32_t view;
   uint32_t generation;
   int32_t x, y;
   uint32_t width, height;
+  uint32_t color, background, caret;
 };
 
 /* The host drew field GENERATION of VIEW.  The packet carries the

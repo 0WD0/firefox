@@ -24,8 +24,6 @@
 #include "mozilla/EventListenerManager.h"
 #include "mozilla/HoldDropJSObjects.h"
 #include "mozilla/IMEContentObserver.h"
-#include "mozilla/gfx/DataSurfaceHelpers.h"
-#include "nsTextControlFrame.h"
 #include "mozilla/IMEStateManager.h"
 #include "mozilla/LookAndFeel.h"
 #include "mozilla/MediaFeatureChange.h"
@@ -64,6 +62,7 @@
 #include "mozilla/dom/WindowGlobalChild.h"
 #include "mozilla/dom/WindowProxyHolder.h"
 #include "mozilla/gfx/CrossProcessPaint.h"
+#include "mozilla/gfx/DataSurfaceHelpers.h"
 #include "mozilla/gfx/Matrix.h"
 #include "mozilla/ipc/BackgroundChild.h"
 #include "mozilla/ipc/BackgroundUtils.h"
@@ -83,6 +82,7 @@
 #include "mozilla/layers/WebRenderLayerManager.h"
 #include "mozilla/widget/ScreenManager.h"
 #include "mozilla/widget/WidgetLogging.h"
+#include "nsCSSRendering.h"
 #include "nsCommandParams.h"
 #include "nsContentPermissionHelper.h"
 #include "nsContentUtils.h"
@@ -116,6 +116,7 @@
 #include "nsPIWindowRoot.h"
 #include "nsPrintfCString.h"
 #include "nsRefreshDriver.h"
+#include "nsTextControlFrame.h"
 #include "nsThreadManager.h"
 #include "nsThreadUtils.h"
 #include "nsVariant.h"
@@ -2720,6 +2721,26 @@ mozilla::ipc::IPCResult BrowserChild::RecvHostFieldPicture(
   nsTextControlFrame::SetHostPicture(IMEStateManager::GetFocusedElement(),
                                      picture);
   return IPC_OK();
+}
+
+void BrowserChild::ReportHostFieldLook() {
+  Element* element = IMEStateManager::GetFocusedElement();
+  nsIFrame* frame = element ? element->GetPrimaryFrame() : nullptr;
+  if (!frame) {
+    return;
+  }
+  // What shows behind the text: the field's own background, or that of
+  // what it lets through.
+  const nscolor background =
+      nsCSSRendering::FindEffectiveBackgroundColor(frame, false).mColor;
+  auto rgb = [&](nscolor aColor) {
+    aColor = NS_ComposeColors(background, aColor);
+    return uint32_t(NS_GET_R(aColor)) << 16 | NS_GET_G(aColor) << 8 |
+           NS_GET_B(aColor);
+  };
+  (void)SendHostFieldLook(
+      rgb(frame->GetVisitedDependentColor(&nsStyleText::mColor)),
+      rgb(background), rgb(frame->GetCaretColorAt(0)));
 }
 
 mozilla::ipc::IPCResult BrowserChild::RecvNormalPriorityReplaceText(

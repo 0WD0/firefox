@@ -681,6 +681,7 @@ nsresult PuppetWidget::NotifyIMEOfFocusChange(
     if (NS_WARN_IF(!mContentCache.CacheAll(this, &aIMENotification))) {
       return NS_ERROR_FAILURE;
     }
+    mBrowserChild->ReportHostFieldLook();
   } else {
     // When IME loses focus, we don't need to store anything.
     mContentCache.Clear();
@@ -806,6 +807,7 @@ nsresult PuppetWidget::NotifyIMEOfPositionChange(
           !mContentCache.CacheCaretAndTextRects(this, &aIMENotification))) {
     return NS_ERROR_FAILURE;
   }
+  mBrowserChild->ReportHostFieldLook();
   if (mIMENotificationRequestsOfParent.contains(
           IMENotificationRequest::PositionChange)) {
     mBrowserChild->SendNotifyIMEPositionChange(mContentCache, aIMENotification);

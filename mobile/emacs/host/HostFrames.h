@@ -61,6 +61,10 @@ TextEventDispatcherListener* HostKeyboardListener();
 void HostSetInputContext(uint32_t aView, const InputContext& aContext,
                          const InputContextAction& aAction);
 
+// The colors of the field getting or having the IME focus, as 0xRRGGBB: of
+// its text, of what shows behind it, and of its caret.
+void HostSetFieldLook(uint32_t aColor, uint32_t aBackground, uint32_t aCaret);
+
 // Tells the host whether a view's page is fullscreen and holds the pointer.
 void HostSetScreen(uint32_t aView, bool aFullscreen, bool aPointerLocked);
 

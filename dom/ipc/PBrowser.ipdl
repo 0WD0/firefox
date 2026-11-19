@@ -307,6 +307,16 @@ parent:
                                                        IMENotification notification);
 
     /**
+     * Tells chrome the colors of the field that has or is getting the IME
+     * focus, as 0xRRGGBB: of its text, of what shows behind it, and of its
+     * caret.  An input method that draws the field takes them.  Sent ahead
+     * of NotifyIMEFocus and NotifyIMEPositionChange.
+     */
+    [Nested=inside_cpow] async HostFieldLook(uint32_t aColor,
+                                             uint32_t aBackground,
+                                             uint32_t aCaret);
+
+    /**
      * Requests chrome to commit or cancel composition of IME.
      *
      *  cancel                Set true if composition should be cancelled.

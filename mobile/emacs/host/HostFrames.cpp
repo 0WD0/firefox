@@ -321,6 +321,12 @@ class HostKeyboard final : public TextEventDispatcherListener {
   void Select(const emacs_field_select& aSelect);
   void Resync(const emacs_field_resync& aResync);
   void Picture(const emacs_field_picture& aPicture, int aFd);
+  // The colors of the field getting or having the focus.
+  void Look(uint32_t aColor, uint32_t aBackground, uint32_t aCaret) {
+    mColor = aColor;
+    mBackground = aBackground;
+    mCaret = aCaret;
+  }
 
   NS_IMETHOD NotifyIME(TextEventDispatcher* aDispatcher,
                        const IMENotification& aNotification) override;
@@ -358,8 +364,9 @@ class HostKeyboard final : public TextEventDispatcherListener {
   uint32_t mAnchor = 0;
   uint32_t mFocus = 0;
   bool mSyncPosted = false;
-  // Where the field is in its view, as the host was told.
-  LayoutDeviceIntRect mBox;
+  // Where the field is in its view and its colors, as the host was told.
+  emacs_field_box mBox{};
+  uint32_t mColor = 0, mBackground = 0, mCaret = 0;
   // The page the host's picture of the field went to.
   RefPtr<dom::BrowserParent> mPictureTarget;
   // Edits the page refused change nothing it would tell of; this looks
@@ -700,20 +707,27 @@ void HostKeyboard::Focus(HeadlessWidget* aWidget) {
                          context.mHTMLInputType.EqualsLiteral("textarea");
   Send(0, 0, mModel,
        EMACS_FIELD_NEW | (multiline ? EMACS_FIELD_MULTILINE : 0));
-  mBox = LayoutDeviceIntRect();
   SendBox(aWidget);
 }
 
 void HostKeyboard::SendBox(HeadlessWidget* aWidget) {
   WidgetQueryContentEvent query(true, eQueryEditorRect, aWidget);
   aWidget->DispatchEvent(&query);
-  if (query.Failed() || query.mReply->mRect == mBox) {
+  if (query.Failed()) {
     return;
   }
-  mBox = query.mReply->mRect;
-  FrameChannel::Get().SendPacket(emacs_field_box{
-      EMACS_FIELD_BOX, mView, mGeneration, mBox.x, mBox.y,
-      uint32_t(mBox.width), uint32_t(mBox.height)});
+  const LayoutDeviceIntRect& rect = query.mReply->mRect;
+  emacs_field_box box{EMACS_FIELD_BOX, mView, mGeneration, rect.x, rect.y};
+  box.width = rect.width;
+  box.height = rect.height;
+  box.color = mColor;
+  box.background = mBackground;
+  box.caret = mCaret;
+  if (!memcmp(&box, &mBox, sizeof box)) {
+    return;
+  }
+  mBox = box;
+  FrameChannel::Get().SendPacket(box);
 }
 
 void HostKeyboard::ClearPicture() {
@@ -947,6 +961,10 @@ void HostSetInputContext(uint32_t aView, const InputContext& aContext,
   focus.user = aAction.mCause != InputContextAction::CAUSE_UNKNOWN &&
                aAction.mCause != InputContextAction::CAUSE_UNKNOWN_CHROME;
   FrameChannel::Get().SendPacket(focus);
+}
+
+void HostSetFieldLook(uint32_t aColor, uint32_t aBackground, uint32_t aCaret) {
+  HostKeyboard::Get()->Look(aColor, aBackground, aCaret);
 }
 
 void HostSetScreen(uint32_t aView, bool aFullscreen, bool aPointerLocked) {

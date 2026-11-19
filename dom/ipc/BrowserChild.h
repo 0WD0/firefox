@@ -432,6 +432,10 @@ class BrowserChild final : public nsMessageManagerScriptExecutor,
   mozilla::ipc::IPCResult RecvHostFieldPicture(
       mozilla::ipc::BigBuffer&& aPixels, const mozilla::gfx::IntSize& aSize);
 
+  // Tells the parent the colors of the field with the IME focus, for an
+  // input method there that draws the field.
+  void ReportHostFieldLook();
+
   mozilla::ipc::IPCResult RecvNormalPriorityReplaceText(
       const nsString& aReplaceSrcString, const nsString& aStringToInsert,
       uint32_t aOffset, PreventSetSelection aPreventSetSelection);
