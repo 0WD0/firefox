@@ -28,6 +28,8 @@
  *       Begin or end a search; a cancelled one goes back where it began.
  *   focusField -> bool
  *       Focuses the text field used last, or else the first one in view.
+ *   blur
+ *       Takes the focus off what has it.
  *   hints {chars} -> count
  *       Labels what can be clicked in view with strings of CHARS.
  *   hintsFilter {typed}, hintsPick {label} -> field?, hintsClear
@@ -107,6 +109,9 @@ export class EmacsCommandChild extends JSWindowActorChild {
         return null;
       case "focusField":
         return this.#focusField();
+      case "blur":
+        window.document.activeElement?.blur();
+        return null;
       case "hints":
         return this.#showHints(data.chars);
       case "hintsFilter":

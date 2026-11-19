@@ -48,6 +48,10 @@ enum {
   EMACS_FIELD_EDIT = 14,
   EMACS_FIELD_SELECT = 15,
   EMACS_FIELD_RESYNC = 16,
+  EMACS_FIELD_PICTURE = 17,
+  /* Gecko to host.  */
+  EMACS_FIELD_PICTURE_RELEASE = 18,
+  EMACS_FIELD_BOX = 19,
 };
 
 #define EMACS_FRAME_MAX_PLANES 4
@@ -258,6 +262,37 @@ struct emacs_field_resync {
   uint32_t view;
   uint32_t generation;
   uint32_t serial;
+};
+
+/* The host can draw the field itself, which the page then shows in the
+   field's place, inside the page and with it, rather than the field's
+   text: the content box of a text control.
+
+   EMACS_FIELD_BOX says where field GENERATION is in VIEW, in pixels of the
+   view's frames, when it gets the focus and whenever it moves or changes
+   size.  */
+struct emacs_field_box {
+  uint32_t type;
+  uint32_t view;
+  uint32_t generation;
+  int32_t x, y;
+  uint32_t width, height;
+};
+
+/* The host drew field GENERATION of VIEW.  The packet carries the
+   descriptor of the shared memory with the picture, the host's BUFFER, in
+   Cairo's ARGB32: premultiplied, in native byte order, rows of STRIDE
+   bytes.  Gecko copies it and then releases BUFFER with an
+   emacs_frame_release of type EMACS_FIELD_PICTURE_RELEASE.  A packet
+   without a descriptor and with no size gives the field its own drawing
+   back.  */
+struct emacs_field_picture {
+  uint32_t type;
+  uint32_t view;
+  uint32_t generation;
+  uint32_t buffer;
+  uint32_t width, height;
+  uint32_t stride;
 };
 
 #endif /* mozilla_emacs_frames_h */

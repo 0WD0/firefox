@@ -5,6 +5,7 @@
 #include "mozilla/widget/HostFrames.h"
 
 #include <gdk/gdkkeysyms-compat.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <memory>
@@ -20,12 +21,15 @@
 #include "mozilla/TimeStamp.h"
 #include "mozilla/Utf16.h"
 #include "mozilla/ClearOnShutdown.h"
+#include "mozilla/ScopeExit.h"
 #include "mozilla/StaticPtr.h"
+#include "mozilla/dom/BrowserParent.h"
 #include "mozilla/dom/MouseEventBinding.h"
 #include "mozilla/dom/WheelEventBinding.h"
 #include "mozilla/gfx/FileHandleWrapper.h"
 #include "mozilla/gfx/Logging.h"
 #include "mozilla/gfx/gfxVars.h"
+#include "mozilla/ipc/BigBuffer.h"
 #include "mozilla/layers/LayersSurfaces.h"
 #include "mozilla/layers/NativeLayerRemoteWayland.h"
 #include "mozilla/layers/SurfacePoolWayland.h"
@@ -316,11 +320,13 @@ class HostKeyboard final : public TextEventDispatcherListener {
             uint32_t aStart, uint32_t aEnd, const nsACString& aText);
   void Select(const emacs_field_select& aSelect);
   void Resync(const emacs_field_resync& aResync);
+  void Picture(const emacs_field_picture& aPicture, int aFd);
 
   NS_IMETHOD NotifyIME(TextEventDispatcher* aDispatcher,
                        const IMENotification& aNotification) override;
   NS_IMETHOD_(IMENotificationRequests) GetIMENotificationRequests() override {
-    return IMENotificationRequests{IMENotificationRequest::TextChange};
+    return IMENotificationRequests{IMENotificationRequest::TextChange,
+                                   IMENotificationRequest::PositionChange};
   }
   NS_IMETHOD_(void) OnRemovedFrom(TextEventDispatcher*) override {}
   NS_IMETHOD_(void)
@@ -337,6 +343,8 @@ class HostKeyboard final : public TextEventDispatcherListener {
   void CheckLater();
   void Send(uint32_t aStart, uint32_t aEnd, const nsAString& aText,
             uint32_t aFlags);
+  void SendBox(HeadlessWidget* aWidget);
+  void ClearPicture();
   RefPtr<TextEventDispatcher> FieldInput(uint32_t aView, uint32_t aGeneration,
                                          uint32_t aSerial);
 
@@ -350,6 +358,10 @@ class HostKeyboard final : public TextEventDispatcherListener {
   uint32_t mAnchor = 0;
   uint32_t mFocus = 0;
   bool mSyncPosted = false;
+  // Where the field is in its view, as the host was told.
+  LayoutDeviceIntRect mBox;
+  // The page the host's picture of the field went to.
+  RefPtr<dom::BrowserParent> mPictureTarget;
   // Edits the page refused change nothing it would tell of; this looks
   // again once the host has been quiet for a while.
   nsCOMPtr<nsITimer> mCheck;
@@ -524,11 +536,38 @@ void FrameChannel::Read() {
     emacs_field_edit edit;
     emacs_field_select select;
     emacs_field_resync resync;
+    emacs_field_picture picture;
   } packet;
   // The parts of a long edit so far.
   nsCString edit;
   ssize_t size;
-  while ((size = recv(mSocket, &packet, sizeof(packet), 0)) > 0) {
+  for (;;) {
+    iovec data{&packet, sizeof(packet)};
+    char control[CMSG_SPACE(sizeof(int))];
+    msghdr message{};
+    message.msg_iov = &data;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof(control);
+    if ((size = recvmsg(mSocket, &message, MSG_CMSG_CLOEXEC)) <= 0) {
+      break;
+    }
+    int fd = -1;
+    if (cmsghdr* rights = CMSG_FIRSTHDR(&message);
+        rights && rights->cmsg_level == SOL_SOCKET &&
+        rights->cmsg_type == SCM_RIGHTS) {
+      memcpy(&fd, CMSG_DATA(rights), sizeof(fd));
+    }
+    if (packet.type == EMACS_FIELD_PICTURE) {
+      NS_DispatchToMainThread(NS_NewRunnableFunction(
+          "HostKeyboard::Picture", [picture = packet.picture, fd] {
+            HostKeyboard::Get()->Picture(picture, fd);
+          }));
+      continue;
+    }
+    if (fd >= 0) {
+      close(fd);
+    }
     switch (packet.type) {
       case EMACS_FRAME_RELEASE:
         Release(packet.release.buffer);
@@ -628,6 +667,7 @@ NS_IMETHODIMP HostKeyboard::NotifyIME(TextEventDispatcher* aDispatcher,
       break;
     case NOTIFY_IME_OF_TEXT_CHANGE:
     case NOTIFY_IME_OF_SELECTION_CHANGE:
+    case NOTIFY_IME_OF_POSITION_CHANGE:
       if (widget->HostView() == mView) {
         PostSync();
       }
@@ -660,9 +700,71 @@ void HostKeyboard::Focus(HeadlessWidget* aWidget) {
                          context.mHTMLInputType.EqualsLiteral("textarea");
   Send(0, 0, mModel,
        EMACS_FIELD_NEW | (multiline ? EMACS_FIELD_MULTILINE : 0));
+  mBox = LayoutDeviceIntRect();
+  SendBox(aWidget);
+}
+
+void HostKeyboard::SendBox(HeadlessWidget* aWidget) {
+  WidgetQueryContentEvent query(true, eQueryEditorRect, aWidget);
+  aWidget->DispatchEvent(&query);
+  if (query.Failed() || query.mReply->mRect == mBox) {
+    return;
+  }
+  mBox = query.mReply->mRect;
+  FrameChannel::Get().SendPacket(emacs_field_box{
+      EMACS_FIELD_BOX, mView, mGeneration, mBox.x, mBox.y,
+      uint32_t(mBox.width), uint32_t(mBox.height)});
+}
+
+void HostKeyboard::ClearPicture() {
+  if (mPictureTarget && !mPictureTarget->IsDestroyed()) {
+    (void)mPictureTarget->SendHostFieldPicture(ipc::BigBuffer(), gfx::IntSize());
+  }
+  mPictureTarget = nullptr;
+}
+
+void HostKeyboard::Picture(const emacs_field_picture& aPicture, int aFd) {
+  // Released as soon as it is copied, or found to be for a field gone.
+  auto release = MakeScopeExit([&] {
+    if (aFd >= 0) {
+      close(aFd);
+      FrameChannel::Get().SendPacket(emacs_frame_release{
+          EMACS_FIELD_PICTURE_RELEASE, aPicture.view, aPicture.buffer});
+    }
+  });
+  if (aPicture.view != mView || aPicture.generation != mGeneration) {
+    return;
+  }
+  if (aFd < 0) {
+    ClearPicture();
+    return;
+  }
+  const size_t row = size_t(aPicture.width) * 4;
+  const size_t size = size_t(aPicture.stride) * aPicture.height;
+  void* memory = aPicture.stride < row ? MAP_FAILED
+                 : mmap(nullptr, size, PROT_READ, MAP_SHARED, aFd, 0);
+  if (memory == MAP_FAILED) {
+    return;
+  }
+  ipc::BigBuffer pixels(row * aPicture.height);
+  for (uint32_t y = 0; y < aPicture.height; y++) {
+    memcpy(pixels.Data() + y * row,
+           static_cast<uint8_t*>(memory) + y * aPicture.stride, row);
+  }
+  munmap(memory, size);
+  // The page with the field has the IME focus.
+  RefPtr<dom::BrowserParent> target = dom::BrowserParent::GetFocused();
+  if (mPictureTarget != target) {
+    ClearPicture();
+  }
+  if ((mPictureTarget = target)) {
+    (void)target->SendHostFieldPicture(
+        std::move(pixels), gfx::IntSize(aPicture.width, aPicture.height));
+  }
 }
 
 void HostKeyboard::Blur() {
+  ClearPicture();
   Send(0, 0, u""_ns, EMACS_FIELD_GONE);
   mView = 0;
   mModel.Truncate();
@@ -697,6 +799,9 @@ void HostKeyboard::CheckLater() {
 void HostKeyboard::Sync() {
   mSyncPosted = false;
   RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(mView);
+  if (widget) {
+    SendBox(widget);
+  }
   nsString text;
   uint32_t anchor, focus;
   if (!widget || !QueryField(widget, text, anchor, focus) ||

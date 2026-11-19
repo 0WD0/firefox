@@ -42,12 +42,16 @@
 ;; field, has a copy in the buffer *gecko field*, which Gecko keeps in step
 ;; with the field both ways.  There it is Emacs's text: Evil, input
 ;; methods and every editing command work on it, and the field follows.
-;; The keys in `gecko-host-field-page-keys' still go to the page in insert
-;; state, for it to act on.  `gecko-host-edit-field' shows the buffer.
+;; A child frame shows the buffer in the field's place, inside the page,
+;; where Gecko draws the frame's picture instead of the field's text (for
+;; inputs and text areas); typing in the field types there.  The keys in
+;; `gecko-host-field-page-keys' still go to the page in insert state, for
+;; it to act on.  `gecko-host-leave-field' takes the focus off the field,
+;; and `gecko-host-edit-field' shows the buffer in a window instead.
 ;;
 ;; `gecko-host-follow-hint', `gecko-host-back', `gecko-host-forward',
-;; `gecko-host-open', `gecko-host-direct', `gecko-host-send-next-key' and
-;; `gecko-host-edit-field' have no keys; the rest of the commands of a page
+;; `gecko-host-open', `gecko-host-direct', `gecko-host-send-next-key',
+;; `gecko-host-leave-field' and `gecko-host-edit-field' have no keys; the rest of the commands of a page
 ;; are Appkit actions.
 
 ;;; Code:
@@ -78,6 +82,8 @@
 (defvar gecko-host--buffer nil "The buffer whose window shows the session.")
 (defvar gecko-host--view nil "The session's view number, once it is open.")
 (defvar gecko-host--field-buffer nil "The buffer with the copy of the field.")
+(defvar gecko-host--field-frame nil
+  "The child frame that shows the copy of the field in the field's place.")
 (defvar gecko-host--size nil "The session's size as (WIDTH . HEIGHT).")
 (defvar gecko-host--focused nil "Whether the session has the keyboard.")
 (defvar gecko-host--callbacks (make-hash-table)
@@ -339,6 +345,12 @@ copy.  In a field of one line the up and down arrows go too.  Set this
 before loading this file."
   :type '(repeat key))
 
+(defcustom gecko-host-field-in-page t
+  "Whether the copy of the page's field shows in the field's place.
+When nil, the page draws the field, and typing there goes to the page
+key by key."
+  :type 'boolean)
+
 (defvar-local gecko-host--generation nil
   "The generation of the field the buffer is a copy of; nil if it has gone.")
 (defvar-local gecko-host--serial 0
@@ -405,12 +417,15 @@ before loading this file."
        ((memq 'gone flags)
         (when (eql generation gecko-host--generation)
           (setq gecko-host--generation nil
-                buffer-read-only t)))
+                buffer-read-only t)
+          (gecko-host--hide-field-frame)))
        ((memq 'new flags)
         (setq gecko-host--generation generation
               gecko-host--serial 0
               gecko-host--multiline (and (memq 'multiline flags) t)
-              buffer-read-only nil)
+              buffer-read-only nil
+              truncate-lines (not gecko-host--multiline)
+              word-wrap gecko-host--multiline)
         (erase-buffer)
         (insert text)
         (buffer-disable-undo)
@@ -427,6 +442,90 @@ before loading this file."
             (replace-region-contents (point-min) (point-max) text)
           (replace-region-contents (1+ start) (1+ end) text))
         (gecko-host--field-select anchor focus))))))
+
+(defvar gecko-host--box nil
+  "Where the field is, as (GENERATION X Y WIDTH HEIGHT).")
+
+(defun gecko-host--field-box (&rest box)
+  "Follow the field to where BOX says it is; see `wayland-view-listen'."
+  (setq gecko-host--box box)
+  (gecko-host--show-field-frame)
+  (gecko-host--enter-field))
+
+(defun gecko-host--show-field-frame ()
+  "Put the frame of the field's copy in the field's place, as large as it."
+  (pcase-let ((`(,generation ,_x ,_y ,width ,height) gecko-host--box))
+    (if (not (and gecko-host-field-in-page
+                  (eql generation (buffer-local-value 'gecko-host--generation
+                                                      (gecko-host--field-buffer)))
+                  (> width 0) (> height 0)))
+        (gecko-host--hide-field-frame)
+      ;; As small as the field, even if that is less than a few lines.
+      (let ((frame-resize-pixelwise t)
+            (window-min-height 1)
+            (parent (window-frame (get-buffer-window gecko-host--buffer t))))
+        (unless (frame-live-p gecko-host--field-frame)
+          (setq gecko-host--field-frame
+                (make-frame
+                 `((parent-frame . ,parent) (minibuffer . nil)
+                   (visibility . nil) (undecorated . t) (no-other-frame . t)
+                   (unsplittable . t) (skip-taskbar . t) (desktop-dont-save . t)
+                   (internal-border-width . 0) (child-frame-border-width . 0)
+                   (left-fringe . 0) (right-fringe . 0)
+                   (vertical-scroll-bars . nil) (horizontal-scroll-bars . nil)
+                   (menu-bar-lines . 0) (tool-bar-lines . 0) (tab-bar-lines . 0)
+                   (width . (text-pixels . ,width))
+                   (height . (text-pixels . ,height)))))
+          (let ((window (frame-root-window gecko-host--field-frame)))
+            (set-window-buffer window gecko-host--field-buffer)
+            (set-window-dedicated-p window t)
+            (set-window-parameter window 'mode-line-format 'none)
+            (set-window-parameter window 'header-line-format 'none)))
+        (set-frame-size gecko-host--field-frame width height t)
+        (unless (eql (frame-parameter gecko-host--field-frame 'gecko-host-field)
+                     generation)
+          (set-frame-parameter gecko-host--field-frame 'gecko-host-field
+                               generation)
+          (wayland-view-field-frame gecko-host--field-frame gecko-host--view
+                                    generation))
+        (make-frame-visible gecko-host--field-frame)))))
+
+(defun gecko-host--enter-field ()
+  "Give the keyboard to the frame of the field's copy, if the user is
+typing in the field and the frame shows."
+  (when gecko-host--field-insert
+    (gecko-host--show-field-frame))
+  (when (and gecko-host--field-insert
+             (frame-live-p gecko-host--field-frame)
+             (frame-visible-p gecko-host--field-frame)
+             (not (eq (selected-frame) gecko-host--field-frame)))
+    ;; The buffer may have changed while another window had it.
+    (set-window-point (frame-root-window gecko-host--field-frame)
+                      (with-current-buffer gecko-host--field-buffer (point)))
+    (x-focus-frame gecko-host--field-frame t)
+    (select-frame gecko-host--field-frame)
+    (with-current-buffer gecko-host--field-buffer
+      (evil-insert-state))))
+
+(defun gecko-host--leave-field-frame ()
+  "Give the keyboard back to the page's window."
+  (when (and (frame-live-p gecko-host--field-frame)
+             (eq (selected-frame) gecko-host--field-frame))
+    (let ((parent (frame-parent gecko-host--field-frame)))
+      (x-focus-frame parent t)
+      (select-frame parent)
+      (when-let* ((window (get-buffer-window gecko-host--buffer parent)))
+        (select-window window)))))
+
+(defun gecko-host--hide-field-frame ()
+  (when (frame-live-p gecko-host--field-frame)
+    (gecko-host--leave-field-frame)
+    (make-frame-invisible gecko-host--field-frame t)))
+
+(defun gecko-host-leave-field ()
+  "Take the page's focus off its field, to browse again."
+  (interactive)
+  (gecko-host--page "blur"))
 
 (defun gecko-host-edit-field ()
   "Edit the field that has the page's focus in its copy.
@@ -533,7 +632,8 @@ The match is selected, for visual state to start from."
   (interactive)
   (when (gecko-host--query "focusField")
     (setq gecko-host--field-insert t))
-  (evil-insert-state))
+  (evil-insert-state)
+  (gecko-host--enter-field))
 
 (defcustom gecko-host-hint-chars "asdfghjkl"
   "The characters that link hints are made of."
@@ -559,7 +659,8 @@ The match is selected, for visual state to start from."
     (setq picked (gecko-host--query "hintsPick" `((label . ,typed))))
     (when picked
       (setq gecko-host--field-insert t)
-      (evil-insert-state))))
+      (evil-insert-state)
+      (gecko-host--enter-field))))
 
 (defun gecko-host-activate ()
   "Do what Return does to what has the page's focus."
@@ -649,7 +750,8 @@ The match is selected, for visual state to start from."
      ;; A click in the field a script focused counts as the user's choice.
      (cond ((and editable user (not (eq change 'lost)) (not gecko-host--direct))
             (setq gecko-host--field-insert t)
-            (evil-insert-state))
+            (evil-insert-state)
+            (gecko-host--enter-field))
            ;; Focus passes through nothing on its way from one element to
            ;; another; only where it stays counts.
            ((and gecko-host--field-insert (not editable))
@@ -659,6 +761,7 @@ The match is selected, for visual state to start from."
   "Return to normal state if the field insert state was for has no focus."
   (when (and gecko-host--field-insert (not gecko-host--field))
     (setq gecko-host--field-insert nil)
+    (gecko-host--leave-field-frame)
     (gecko-host--in-buffer
      (lambda ()
        (when (evil-insert-state-p)
@@ -688,6 +791,8 @@ direct input to give it the keyboard"))))
   (interactive "e")
   (pcase event
     (`(xwidget-event press ,(pred (eql gecko-host--view)))
+     ;; A click in the field gives it back, as its focus event says.
+     (gecko-host--leave-field-frame)
      (when-let* ((window (get-buffer-window gecko-host--buffer t)))
        (select-window window)))
     (`(xwidget-event focus ,(pred (eql gecko-host--view)) ,editable ,change
@@ -697,7 +802,9 @@ direct input to give it the keyboard"))))
                      ,locked)
      (gecko-host--screen fullscreen locked))
     (`(xwidget-event field ,(pred (eql gecko-host--view)) . ,field)
-     (apply #'gecko-host--field field))))
+     (apply #'gecko-host--field field))
+    (`(xwidget-event field-box ,(pred (eql gecko-host--view)) . ,box)
+     (apply #'gecko-host--field-box box))))
 
 (define-key special-event-map [xwidget-event] #'gecko-host-view-event)
 

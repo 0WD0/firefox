@@ -15,7 +15,7 @@
 ;; compositor's.
 ;;
 ;;     HOST_LOAD_PATH=EVIL frames/check.py OUT emacs EMACS \
-;;       file://.../input-test.html 90 \
+;;       file://.../input-test.html 130 \
 ;;       '(progn (setq input-test-out "OUT/input") (load ".../input-test.el"))'
 ;;
 ;; The virtual keyboard brings a keymap of its own, which stays Emacs's
@@ -30,6 +30,9 @@
 (defvar input-test--line 1 "How far the page scrolls for a line.")
 
 (global-set-key (kbd "C-c t") (lambda () (interactive) (push 'c-c-t input-test--ran)))
+;; The page draws its field, and gets its keys, until the steps that show
+;; the field's copy in its place.
+(setq gecko-host-field-in-page nil)
 ;; The user's choice of key, for the test.
 (define-key gecko-host-direct-map (kbd "C-M-q") #'gecko-host-leave-direct)
 ;; Labels a, b, c, d for the button, the lock, the field and the link.
@@ -68,6 +71,18 @@ The Emacs frame is taken to be in the corner of the output."
   "Return the copy of the page's field, or nil if it has no field."
   (with-current-buffer (gecko-host--field-buffer)
     (and gecko-host--generation (buffer-string))))
+
+(defun input-test--frame ()
+  "Return the text size of the frame in the field's place, if it shows."
+  (and (frame-live-p gecko-host--field-frame)
+       (frame-visible-p gecko-host--field-frame)
+       (cons (frame-text-width gecko-host--field-frame)
+             (frame-text-height gecko-host--field-frame))))
+
+(defun input-test--screenshot (name)
+  "Take a picture of the compositor's focused window into NAME.png."
+  (call-process "niri" nil nil nil "msg" "action" "screenshot-window"
+                "--path" (concat input-test-out "-" name ".png")))
 
 (defmacro input-test--in-field (&rest body)
   "Edit the copy of the page's field with BODY, as a command would."
@@ -198,6 +213,33 @@ The Emacs frame is taken to be in the corner of the output."
     ((progn (quit-window)
             (select-window (get-buffer-window gecko-host--buffer)))
      (((input-test--page "focus") . "field") ((input-test--field) . "x 中")))
+    ;; The copy takes the field's place in the page, and typing in the
+    ;; field types there.
+    ((progn (setq gecko-host-field-in-page t)
+            (input-test--click 100 95))
+     (((input-test--frame) . (300 . 30))
+      ((eq (selected-frame) gecko-host--field-frame) . t)
+      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . insert)))
+    ((input-test--feed ?k ?l)
+     (((input-test--page "text") . "x 中kl") ((input-test--field) . "x 中kl")))
+    ((input-test--screenshot "in-page")
+     ())
+    ;; Evil's normal state in the field, and back to the page.
+    ((input-test--feed 'escape ?x)
+     (((input-test--page "text") . "x 中k")
+      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . normal)))
+    ((gecko-host-leave-field)
+     (((input-test--page "focus") . "") ((input-test--frame) . nil)
+      ((eq (window-buffer) gecko-host--buffer) . t)
+      ((input-test--state) . normal)))
+    ;; The rest types to the page again.
+    ((progn (setq gecko-host-field-in-page nil)
+            (input-test--feed ?i))
+     (((input-test--page "focus") . "field") ((input-test--state) . insert)))
+    ((input-test--in-field (erase-buffer) (insert "x 中"))
+     (((input-test--page "text") . "x 中")))
+    ((input-test--feed 'escape)
+     (((input-test--state) . normal)))
     ;; Back into the field, typed on the keyboard.
     ((input-test--feed ?i)
      (((input-test--state) . insert)))
