@@ -10,6 +10,9 @@
 # widget/uikit's nsWindow, so history stays in Places.
 imply_option("MOZ_PLACES", True)
 
+# Sites sniff for Firefox and turn other Gecko names away, so the UA is
+# Firefox's, as GeckoView's is.
+imply_option("MOZ_APP_UA_NAME", "Firefox")
 imply_option("MOZ_APP_VENDOR", "0WD0")
 imply_option("MOZ_APP_ID", "{1fa90726-ef28-458a-a9b5-5321821aa9a2}")
 imply_option("BROWSER_CHROME_URL", "chrome://geckoview/content/geckoview.xhtml")
