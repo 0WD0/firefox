@@ -53,9 +53,15 @@
 ;; insert state, for it to act on.  `gecko-host-leave-field' takes the focus off the field,
 ;; and `gecko-host-edit-field' shows the buffer in a window instead.
 ;;
+;; A page's request to a security key (WebAuthn: passkeys and second
+;; factors) asks in the minibuffer for what the key needs, its PIN or which
+;; of its accounts to use, and the mode line tells what the request waits
+;; for, such as a touch of the key.
+;;
 ;; `gecko-host-follow-hint', `gecko-host-back', `gecko-host-forward',
 ;; `gecko-host-open', `gecko-host-direct', `gecko-host-send-next-key',
-;; `gecko-host-leave-field' and `gecko-host-edit-field' have no keys; the rest of the commands of a page
+;; `gecko-host-leave-field', `gecko-host-edit-field' and
+;; `gecko-host-cancel-key' have no keys; the rest of the commands of a page
 ;; are Appkit actions.
 
 ;;; Code:
@@ -884,7 +890,8 @@ direct input to give it the keyboard"))))
   (set-buffer-modified-p nil)
   (setq buffer-read-only t
         cursor-type nil
-        mode-line-process '(gecko-host--direct " Direct"))
+        mode-line-process '((gecko-host--direct " Direct")
+                            (gecko-host--key (" " (:eval (cdr gecko-host--key))))))
   (setq emulation-mode-map-alists
         (cons 'gecko-host--direct-maps
               (delq 'gecko-host--direct-maps emulation-mode-map-alists)))
@@ -895,6 +902,114 @@ direct input to give it the keyboard"))))
   (add-hook 'evil-visual-state-exit-hook #'gecko-host--select nil t))
 
 (evil-set-initial-state 'gecko-host-mode 'normal)
+
+;;;; Security keys
+
+(defvar gecko-host--key nil
+  "The page's request to a security key as (TRANSACTION . NOTICE), or nil.
+NOTICE tells what the request waits for.")
+(defvar gecko-host--key-asking nil
+  "The request whose question the minibuffer asks.")
+
+(defconst gecko-host--key-notices
+  '(("presence" . "touch your security key")
+    ("select-device" . "touch the security key to use")
+    ("no-devices-found" . "insert your security key")
+    ("pin-required" . "PIN of your security key")
+    ("pin-invalid" . "wrong PIN")
+    ("pin-is-too-short" . "the PIN is too short")
+    ("pin-is-too-long" . "the PIN is too long")
+    ("pin-not-set" . "the security key needs a PIN first")
+    ("pin-auth-blocked"
+     . "too many wrong PINs: take the security key out and put it back")
+    ("device-blocked"
+     . "too many wrong PINs: the security key is locked until it is reset")
+    ("uv-invalid" . "the security key did not recognize you")
+    ("uv-blocked" . "the security key cannot recognize you: use the PIN")
+    ("select-sign-result" . "choose an account")
+    ("attestation-consent" . "the page asks which security key this is")
+    ("already-registered" . "the security key is registered already"))
+  "What each prompt of authenticator-rs tells the user.")
+
+(defun gecko-host--key-prompt (data callback)
+  "Tell what the security key request in DATA needs from the user.
+If CALLBACK, Gecko waits for the answer; see EmacsWebAuthn.sys.mjs."
+  (let* ((tid (gethash "tid" data))
+         (prompt (gethash "prompt" data))
+         (type (gethash "type" prompt))
+         (notice (cdr (assoc type gecko-host--key-notices)))
+         (retries (gethash "retries" prompt)))
+    (cond
+     ((equal type "cancel")
+      (when (eql tid (car gecko-host--key))
+        (setq gecko-host--key nil)
+        ;; The question goes once the channel's lines are all read.
+        (run-at-time 0 nil #'gecko-host--key-stop tid)))
+     (notice
+      (when (natnump retries)
+        (setq notice (format "%s, %d tries left" notice retries)))
+      (setq gecko-host--key (cons tid notice))
+      (message "%s: %s" (gethash "origin" data) notice)
+      (when callback
+        (run-at-time 0 nil #'gecko-host--key-ask
+                     tid (gethash "origin" data) prompt callback))))
+    (force-mode-line-update t)))
+
+(defun gecko-host--key-stop (tid)
+  "Leave the question of the request TID, which the page gave up."
+  (when (eql tid gecko-host--key-asking)
+    (throw 'gecko-host--key nil)))
+
+(defun gecko-host--key-ask (tid origin prompt callback)
+  "Ask what the request TID from ORIGIN needs for PROMPT, and tell Gecko.
+CALLBACK is Gecko's for the answer; quitting cancels the request."
+  (when (eql tid (car gecko-host--key))
+    (let* ((gecko-host--key-asking tid)
+           (notice (cdr gecko-host--key))
+           (answer
+            (catch 'gecko-host--key
+              (condition-case nil
+                  (list
+                   (pcase (gethash "type" prompt)
+                     ((or "pin-required" "pin-invalid")
+                      (read-passwd (format "%s: %s: " origin notice)))
+                     ("select-sign-result"
+                      (gecko-host--key-account (gethash "entities" prompt)))
+                     ("attestation-consent"
+                      (if (y-or-n-p (format "%s asks which security key \
+this is, which may tell it from others; let it? " origin))
+                          t :false))))
+                (quit nil)))))
+      (gecko-host--send `((t . "reply") (cb . ,callback)
+                          (ok . ,(if answer t :false))
+                          (data . ,(if answer (car answer) :null)))))))
+
+(defun gecko-host--key-account (entities)
+  "Ask which of ENTITIES, the accounts on a security key, to use.
+Return its index."
+  (let ((accounts
+         (seq-map-indexed
+          (lambda (entity index)
+            (let ((name (gethash "name" entity))
+                  (display (gethash "displayName" entity)))
+              (cons (format "%d. %s" (1+ index)
+                            (cond ((and name display (not (equal name display)))
+                                   (format "%s (%s)" display name))
+                                  ((or name display))
+                                  (t "unknown account")))
+                    index)))
+          entities)))
+    (cdr (assoc (completing-read "Account: " accounts nil t nil nil
+                                 (caar accounts))
+                accounts))))
+
+(defun gecko-host-cancel-key ()
+  "Give up the page's request to a security key."
+  (interactive)
+  (unless gecko-host--key
+    (user-error "No page waits for a security key"))
+  (gecko-host--send `((t . "event") (d . "") (e . "Emacs:WebAuthn:Cancel")
+                      (data . ((tid . ,(car gecko-host--key)))))))
 
 ;;;; The channel
 
@@ -916,6 +1031,8 @@ direct input to give it the keyboard"))))
           (rename-buffer
            (format "*gecko: %s*" (gethash "title" (gethash "data" message)))
            t)))
+       ("Emacs:WebAuthn"
+        (gecko-host--key-prompt (gethash "data" message) (gethash "cb" message)))
        ("GeckoView:LocationChange"
         (setq gecko-host--url (gethash "uri" (gethash "data" message))))
        ("GeckoView:PageStart"
