@@ -6,6 +6,7 @@
 #define mozilla_widget_HostFrames_h
 
 #include "mozilla/layers/NativeLayer.h"
+#include "mozilla/widget/IMEData.h"
 #include "nsTArray.h"
 
 namespace mozilla {
@@ -17,6 +18,7 @@ class NativeLayerRemoteWayland;
 namespace widget {
 
 class DRMFormat;
+class TextEventDispatcherListener;
 
 // The layer root of a view the host presents (gfxPlatform::HostPresentsFrames).
 // Its layers are drawn into dmabufs, and every finished frame goes to the host
@@ -50,6 +52,17 @@ class HostNativeLayerRoot final : public layers::NativeLayerRoot {
 
 // Tells the host the pointer shape, a CSS cursor name, for a view.
 void HostSetCursor(uint32_t aView, const char* aName);
+
+// The native input context of every view: the host's keyboard and its input
+// method send key events and text through it.
+TextEventDispatcherListener* HostKeyboardListener();
+
+// Tells the host what has a view's keyboard focus now.
+void HostSetInputContext(uint32_t aView, const InputContext& aContext,
+                         const InputContextAction& aAction);
+
+// Tells the host whether a view's page is fullscreen and holds the pointer.
+void HostSetScreen(uint32_t aView, bool aFullscreen, bool aPointerLocked);
 
 }  // namespace widget
 }  // namespace mozilla

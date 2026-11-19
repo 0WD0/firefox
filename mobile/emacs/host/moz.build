@@ -22,6 +22,11 @@ EXPORTS.mozilla.widget += [
     "HostFrames.h",
 ]
 
+# The key tables of the native widgets.
+LOCAL_INCLUDES += [
+    "/widget",
+]
+
 include("/ipc/chromium/chromium-config.mozbuild")
 
 CXXFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]
@@ -31,8 +36,8 @@ XPCOM_MANIFESTS += [
 ]
 
 EXTRA_JS_MODULES += [
+    "EmacsCommandChild.sys.mjs",
     "EmacsHostChannel.sys.mjs",
-    "EmacsHostInput.sys.mjs",
 ]
 
 FINAL_LIBRARY = "xul"

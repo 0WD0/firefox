@@ -17,7 +17,10 @@
  *   {t:"open", id, width, height, initData, private?}
  *   {t:"resize", id, width, height}
  *   {t:"close", id}
- *   {t:"key"|"text", id, ...}                       see EmacsHostInput.sys.mjs
+ *   {t:"command"|"scroll", id, ...}                 see EmacsCommandChild.sys.mjs
+ *
+ * The keyboard, the pointer and the input method do not come this way but
+ * over the frame channel.
  *
  * "open" makes a session window of the given size in CSS pixels, and "resize"
  * changes it; the frames that follow have the new size.  The view in
@@ -31,7 +34,6 @@
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   NetUtil: "resource://gre/modules/NetUtil.sys.mjs",
-  SessionInput: "resource://gre/modules/EmacsHostInput.sys.mjs",
 });
 
 const VIEW_URL = "chrome://geckoview/content/geckoview.xhtml";
@@ -50,10 +52,9 @@ export class EmacsHostChannel {
   #lastCallback = 0;
   #views = new Map();
   #windows = new Map();
-  #inputs = new Map();
   // Host messages for a session whose window has not loaded yet, by view
   // name.  GeckoView's modules only start listening once the window has
-  // loaded, and its input does not exist before.
+  // loaded.
   #held = new Map();
   // True while a host event is being handed to Gecko, so that one nobody
   // listens for is reported back instead of echoed to the host.
@@ -88,6 +89,11 @@ export class EmacsHostChannel {
 
     Services.geckoviewBridge.sink = (dispatcher, event, data, callback) =>
       this.#toHost(dispatcher, event, data, callback);
+    // The child only takes orders from here, so web pages may have it.
+    ChromeUtils.registerWindowActor("EmacsCommand", {
+      child: { esModuleURI: "resource://gre/modules/EmacsCommandChild.sys.mjs" },
+      safeForUntrustedWebProcess: true,
+    });
   }
 
   onStartRequest() {}
@@ -201,12 +207,6 @@ export class EmacsHostChannel {
         window.addEventListener(
           "load",
           () => {
-            this.#inputs.set(
-              name,
-              new lazy.SessionInput(window, (cb, handled) =>
-                this.#send({ t: "reply", cb, ok: true, data: { handled } })
-              )
-            );
             const held = this.#held.get(name);
             this.#held.delete(name);
             held.forEach(early => this.#fromHost(early));
@@ -220,15 +220,18 @@ export class EmacsHostChannel {
           .get(`view:${message.id}`)
           .resizeTo(message.width, message.height);
         break;
-      case "key":
-      case "text":
-        this.#inputs.get(`view:${message.id}`).handle(message);
+      case "command":
+      case "scroll": {
+        const { browser } = this.#windows.get(`view:${message.id}`);
+        browser.browsingContext.currentWindowGlobal
+          .getActor("EmacsCommand")
+          .sendAsyncMessage(message.t, message);
         break;
+      }
       case "close": {
         const name = `view:${message.id}`;
         this.#windows.get(name).close();
         this.#windows.delete(name);
-        this.#inputs.delete(name);
         this.#views.delete(name);
         this.#held.delete(name);
         break;

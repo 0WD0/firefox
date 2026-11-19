@@ -50,10 +50,9 @@ class HeadlessWidget final : public nsIWidget {
 
   NS_INLINE_DECL_REFCOUNTING_INHERITED(HeadlessWidget, nsIWidget)
 
-  void* GetNativeData(uint32_t aDataType) override {
-    // Headless widgets have no native data.
-    return nullptr;
-  }
+  // Headless widgets have no native data, but the input context of a view a
+  // host presents is the widget's own.
+  void* GetNativeData(uint32_t aDataType) override;
 
   nsresult Create(nsIWidget* aParent, const LayoutDeviceIntRect& aRect,
                   const widget::InitData&) override;
@@ -85,11 +84,15 @@ class HeadlessWidget final : public nsIWidget {
     return NS_OK;
   }
   LayoutDeviceIntPoint WidgetToScreenOffset() override;
+  // A host that presents this widget's frames is also its keyboard and input
+  // method, and decides how fullscreen looks and what holding the pointer
+  // means.
   void SetInputContext(const InputContext& aContext,
-                       const InputContextAction& aAction) override {
-    mInputContext = aContext;
-  }
+                       const InputContextAction& aAction) override;
   InputContext GetInputContext() override { return mInputContext; }
+  TextEventDispatcherListener* GetNativeTextEventDispatcherListener() override;
+  void LockNativePointer(NativePointerLockMode) override;
+  void UnlockNativePointer() override;
 
   WindowRenderer* GetWindowRenderer() override;
 
@@ -140,6 +143,7 @@ class HeadlessWidget final : public nsIWidget {
   static inline std::atomic<uint32_t> sLastHostView{0};
   static StaticAutoPtr<nsTArray<HeadlessWidget*>> sWidgets;
   const uint32_t mHostView = ++sLastHostView;
+  bool mPointerLocked = false;
   bool mEnabled;
   bool mVisible;
   bool mDestroyed;

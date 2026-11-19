@@ -3,13 +3,14 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /* The frame channel: what passes between Gecko and the host for each view
-   at the pace of the screen and the pointer.
+   at the pace of the screen, the pointer and the keyboard.
 
    Gecko owns no window.  Each view (one per session window) is rendered on
    the GPU into dmabufs, and each finished frame is sent to the host, which
    shows it on a surface of its own.  The host in turn sends what its
-   pointer does over that surface, and Gecko says which pointer shape the
-   page wants there.
+   pointer does over that surface and the keys it gives the view, and Gecko
+   says which pointer shape the page wants there and what has the view's
+   keyboard focus.
 
    Transport: a SOCK_SEQPACKET Unix socket.  The host listens on the path in
    the environment variable EMACS_GECKO_FRAMES and Gecko connects.  Every
@@ -35,6 +36,12 @@ enum {
   EMACS_POINTER_LEAVE = 7,
   /* Gecko to host.  */
   EMACS_VIEW_CURSOR = 8,
+  /* Host to Gecko.  */
+  EMACS_KEY = 9,
+  EMACS_TEXT = 10,
+  /* Gecko to host.  */
+  EMACS_VIEW_FOCUS = 11,
+  EMACS_VIEW_SCREEN = 12,
 };
 
 #define EMACS_FRAME_MAX_PLANES 4
@@ -75,7 +82,7 @@ struct emacs_frame_done {
   uint32_t view;
 };
 
-/* The modifier keys held during a pointer event.  */
+/* The modifier keys held during a pointer or key event.  */
 enum {
   EMACS_SHIFT = 1,
   EMACS_CONTROL = 2,
@@ -125,6 +132,55 @@ struct emacs_view_cursor {
   uint32_t type;
   uint32_t view;
   char name[24];
+};
+
+/* A key went down or up for VIEW.  KEYCODE is the key's XKB keycode, the
+   evdev code plus 8, or 0 for a key the keyboard does not have; KEYSYM is
+   the XKB keysym it produces with MODIFIERS under the keyboard's layout,
+   and TEXT the character it types, or 0.  REPEAT marks a press repeated
+   while the key is held.  Every press of a key that exists is followed by
+   its release.  */
+struct emacs_key {
+  uint32_t type;
+  uint32_t view;
+  uint32_t keycode;
+  uint32_t keysym;
+  uint32_t text;
+  uint32_t modifiers;
+  uint32_t pressed;
+  uint32_t repeat;
+};
+
+/* Text for VIEW to insert where its caret is, as an input method commits
+   it: UTF-8 filling the rest of the packet, without a terminating NUL.  */
+#define EMACS_TEXT_MAX 4088
+struct emacs_text {
+  uint32_t type;
+  uint32_t view;
+  char text[EMACS_TEXT_MAX];
+};
+
+/* The keyboard focus within VIEW moved or changed.  EDITABLE says what
+   has it now: 0 something that takes no text, 1 a text field, 2 a
+   password field.  CHANGE is 1 when focus moved to that, 2 when it left a
+   field, 0 when the focused element was clicked or itself changed.  USER is
+   1 when the user did it, by a click or a key, rather than a script.  */
+enum { EMACS_FOCUS_SAME = 0, EMACS_FOCUS_GOT = 1, EMACS_FOCUS_LOST = 2 };
+struct emacs_view_focus {
+  uint32_t type;
+  uint32_t view;
+  uint32_t editable;
+  uint32_t change;
+  uint32_t user;
+};
+
+/* VIEW's page went into or out of fullscreen, or took or let go of the
+   pointer (the Pointer Lock API).  */
+struct emacs_view_screen {
+  uint32_t type;
+  uint32_t view;
+  uint32_t fullscreen;
+  uint32_t pointer_locked;
 };
 
 #endif /* mozilla_emacs_frames_h */

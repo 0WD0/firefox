@@ -242,6 +242,55 @@ void HeadlessWidget::SetCursor(const Cursor& aCursor) {
   nsIWidget::SetCursor(aCursor);
 }
 
+void* HeadlessWidget::GetNativeData(uint32_t aDataType) {
+#ifdef MOZ_HOST_FRAMES
+  // Compositions are told apart by their native context.
+  if (aDataType == NS_RAW_NATIVE_IME_CONTEXT &&
+      gfxPlatform::HostPresentsFrames()) {
+    return this;
+  }
+#endif
+  return nullptr;
+}
+
+void HeadlessWidget::SetInputContext(const InputContext& aContext,
+                                     const InputContextAction& aAction) {
+  mInputContext = aContext;
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetInputContext(mHostView, aContext, aAction);
+  }
+#endif
+}
+
+TextEventDispatcherListener*
+HeadlessWidget::GetNativeTextEventDispatcherListener() {
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    return HostKeyboardListener();
+  }
+#endif
+  return nsIWidget::GetNativeTextEventDispatcherListener();
+}
+
+void HeadlessWidget::LockNativePointer(NativePointerLockMode) {
+  mPointerLocked = true;
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetScreen(mHostView, mSizeMode == nsSizeMode_Fullscreen, true);
+  }
+#endif
+}
+
+void HeadlessWidget::UnlockNativePointer() {
+  mPointerLocked = false;
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetScreen(mHostView, mSizeMode == nsSizeMode_Fullscreen, false);
+  }
+#endif
+}
+
 void HeadlessWidget::Enable(bool aState) { mEnabled = aState; }
 
 bool HeadlessWidget::IsEnabled() const { return mEnabled; }
@@ -399,6 +448,14 @@ nsresult HeadlessWidget::MakeFullScreen(bool aFullScreen) {
   if (mWidgetListener) {
     mWidgetListener->SizeModeChanged(mSizeMode);
   }
+
+#ifdef MOZ_HOST_FRAMES
+  // The host decides how large a fullscreen page is, and resizes the view.
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetScreen(mHostView, aFullScreen, mPointerLocked);
+    return NS_OK;
+  }
+#endif
 
   // Real widget backends don't seem to follow a common approach for
   // when and how many resize events are triggered during fullscreen

@@ -4,6 +4,7 @@
 
 #include "mozilla/widget/HostFrames.h"
 
+#include <gdk/gdkkeysyms-compat.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unordered_map>
@@ -11,7 +12,13 @@
 #include "frames.h"
 #include "mozilla/MouseEvents.h"
 #include "mozilla/Mutex.h"
+#include "mozilla/TextEventDispatcher.h"
+#include "mozilla/TextEventDispatcherListener.h"
+#include "mozilla/TextEvents.h"
+#include "mozilla/TextUtils.h"
 #include "mozilla/TimeStamp.h"
+#include "mozilla/ClearOnShutdown.h"
+#include "mozilla/StaticPtr.h"
 #include "mozilla/dom/MouseEventBinding.h"
 #include "mozilla/dom/WheelEventBinding.h"
 #include "mozilla/gfx/FileHandleWrapper.h"
@@ -173,9 +180,155 @@ void HostPointer::Handle(const PointerPacket& aPacket) {
   }
 }
 
+static Modifiers ToModifiers(uint32_t aHost) {
+  return (aHost & EMACS_SHIFT ? MODIFIER_SHIFT : 0) |
+         (aHost & EMACS_CONTROL ? MODIFIER_CONTROL : 0) |
+         (aHost & EMACS_ALT ? MODIFIER_ALT : 0) |
+         (aHost & EMACS_META ? MODIFIER_META : 0);
+}
+
+static KeyNameIndex KeyNameOf(uint32_t aKeysym) {
+  // GDK's key values are XKB's keysyms.
+  switch (aKeysym) {
+#define NS_NATIVE_KEY_TO_DOM_KEY_NAME_INDEX(aNativeKey, aKeyNameIndex) \
+  case aNativeKey:                                                     \
+    return aKeyNameIndex;
+#include "NativeKeyToDOMKeyName.inc"
+#undef NS_NATIVE_KEY_TO_DOM_KEY_NAME_INDEX
+    default:
+      return KEY_NAME_INDEX_Unidentified;
+  }
+}
+
+static CodeNameIndex CodeNameOf(uint32_t aKeycode) {
+  // GTK's hardware keycodes are XKB's keycodes.
+  switch (aKeycode) {
+#define NS_NATIVE_KEY_TO_DOM_CODE_NAME_INDEX(aNativeKey, aCodeNameIndex) \
+  case aNativeKey:                                                       \
+    return aCodeNameIndex;
+#include "NativeKeyToDOMCodeName.inc"
+#undef NS_NATIVE_KEY_TO_DOM_CODE_NAME_INDEX
+    default:
+      return CODE_NAME_INDEX_UNKNOWN;
+  }
+}
+
+// The keyCode of a key that types a character: what it is on a US
+// keyboard, as GTK's widgets do for keys that type no ASCII.
+static uint32_t PrintableKeyCodeOf(CodeNameIndex aCode, char32_t aText) {
+  if (aText == ' ') {
+    return NS_VK_SPACE;
+  }
+  nsAutoString code;
+  WidgetKeyboardEvent::GetDOMCodeName(aCode, code);
+  if (code.Length() == 4 && StringBeginsWith(code, u"Key"_ns)) {
+    return code[3];
+  }
+  if (code.Length() == 6 && StringBeginsWith(code, u"Digit"_ns)) {
+    return code[5];
+  }
+  if (const uint32_t keyCode =
+          WidgetKeyboardEvent::GetFallbackKeyCodeOfPunctuationKey(aCode)) {
+    return keyCode;
+  }
+  if (aText < 0x80 && IsAsciiAlphanumeric(char(aText))) {
+    return IsAsciiLowercaseAlpha(char(aText)) ? aText - 0x20 : aText;
+  }
+  return 0;
+}
+
+// The host is the keyboard of every view, and its input method too: this
+// is the native input context that their key events and text come from.
+class HostKeyboard final : public TextEventDispatcherListener {
+ public:
+  NS_DECL_ISUPPORTS
+
+  static HostKeyboard* Get() {
+    static StaticRefPtr<HostKeyboard> sKeyboard;
+    if (!sKeyboard) {
+      sKeyboard = new HostKeyboard();
+      ClearOnShutdown(&sKeyboard);
+    }
+    return sKeyboard;
+  }
+
+  static void Key(const emacs_key& aKey);
+  static void Text(uint32_t aView, const nsACString& aText);
+
+  NS_IMETHOD NotifyIME(TextEventDispatcher*,
+                       const IMENotification&) override {
+    return NS_OK;
+  }
+  NS_IMETHOD_(IMENotificationRequests) GetIMENotificationRequests() override {
+    return IMENotificationRequests();
+  }
+  NS_IMETHOD_(void) OnRemovedFrom(TextEventDispatcher*) override {}
+  NS_IMETHOD_(void)
+  WillDispatchKeyboardEvent(TextEventDispatcher*, WidgetKeyboardEvent&,
+                            uint32_t, void*) override {}
+
+ private:
+  ~HostKeyboard() = default;
+
+  static RefPtr<TextEventDispatcher> Begin(HeadlessWidget* aWidget) {
+    RefPtr<TextEventDispatcher> dispatcher = aWidget->GetTextEventDispatcher();
+    return NS_SUCCEEDED(dispatcher->BeginNativeInputTransaction()) ? dispatcher
+                                                                   : nullptr;
+  }
+};
+
+NS_IMPL_ISUPPORTS(HostKeyboard, TextEventDispatcherListener,
+                  nsISupportsWeakReference)
+
+void HostKeyboard::Key(const emacs_key& aKey) {
+  RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(aKey.view);
+  RefPtr<TextEventDispatcher> dispatcher = widget ? Begin(widget) : nullptr;
+  if (!dispatcher) {
+    return;
+  }
+  const EventMessage message = aKey.pressed ? eKeyDown : eKeyUp;
+  auto init = [&](WidgetKeyboardEvent& aEvent) {
+    aEvent.mModifiers = ToModifiers(aKey.modifiers);
+    aEvent.mIsRepeat = aKey.repeat && aEvent.mMessage != eKeyUp;
+    aEvent.mCodeNameIndex = CodeNameOf(aKey.keycode);
+    aEvent.mLocation =
+        WidgetKeyboardEvent::ComputeLocationFromCodeValue(aEvent.mCodeNameIndex);
+    aEvent.mKeyNameIndex = KeyNameOf(aKey.keysym);
+    if (aEvent.mKeyNameIndex == KEY_NAME_INDEX_Unidentified && aKey.text) {
+      aEvent.mKeyNameIndex = KEY_NAME_INDEX_USE_STRING;
+      AppendUCS4ToUTF16(aKey.text, aEvent.mKeyValue);
+      aEvent.mKeyCode = PrintableKeyCodeOf(aEvent.mCodeNameIndex, aKey.text);
+    } else {
+      aEvent.mKeyCode = WidgetKeyboardEvent::ComputeKeyCodeFromKeyNameIndex(
+          aEvent.mKeyNameIndex);
+    }
+    aEvent.AssignEventTime(WidgetEventTime());
+  };
+  nsEventStatus status = nsEventStatus_eIgnore;
+  WidgetKeyboardEvent event(true, message, widget);
+  init(event);
+  dispatcher->DispatchKeyboardEvent(message, event, status);
+  if (message == eKeyDown && !widget->Destroyed()) {
+    WidgetKeyboardEvent press(true, eKeyPress, widget);
+    init(press);
+    dispatcher->MaybeDispatchKeypressEvents(press, status);
+  }
+}
+
+void HostKeyboard::Text(uint32_t aView, const nsACString& aText) {
+  RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(aView);
+  RefPtr<TextEventDispatcher> dispatcher = widget ? Begin(widget) : nullptr;
+  if (!dispatcher) {
+    return;
+  }
+  NS_ConvertUTF8toUTF16 text(aText);
+  nsEventStatus status = nsEventStatus_eIgnore;
+  dispatcher->CommitComposition(status, &text);
+}
+
 // Gecko's end of the frame channel.  Frames are sent from the render thread
-// and cursors from the main thread; the host's packets are read on a thread
-// of their own.
+// and the rest from the main thread; the host's packets are read on a
+// thread of their own.
 class FrameChannel final {
  public:
   static FrameChannel& Get() {
@@ -185,6 +338,10 @@ class FrameChannel final {
 
   void Send(uint32_t aView, DMABufSurface* aSurface);
   void SendCursor(uint32_t aView, const char* aName);
+  template <typename Packet>
+  void SendPacket(const Packet& aPacket) {
+    send(mSocket, &aPacket, sizeof(aPacket), MSG_NOSIGNAL);
+  }
 
  private:
   FrameChannel();
@@ -275,7 +432,7 @@ void FrameChannel::Send(uint32_t aView, DMABufSurface* aSurface) {
 void FrameChannel::SendCursor(uint32_t aView, const char* aName) {
   emacs_view_cursor cursor{EMACS_VIEW_CURSOR, aView, {}};
   strncpy(cursor.name, aName, sizeof(cursor.name) - 1);
-  send(mSocket, &cursor, sizeof(cursor), MSG_NOSIGNAL);
+  SendPacket(cursor);
 }
 
 void FrameChannel::Read() {
@@ -284,8 +441,11 @@ void FrameChannel::Read() {
     emacs_frame_release release;
     emacs_frame_done done;
     PointerPacket pointer;
+    emacs_key key;
+    emacs_text text;
   } packet;
-  while (recv(mSocket, &packet, sizeof(packet), 0) > 0) {
+  ssize_t size;
+  while ((size = recv(mSocket, &packet, sizeof(packet), 0)) > 0) {
     switch (packet.type) {
       case EMACS_FRAME_RELEASE:
         Release(packet.release.buffer);
@@ -298,6 +458,21 @@ void FrameChannel::Read() {
             "HostPointer::Handle",
             [pointer = packet.pointer] { HostPointer::Handle(pointer); }));
         break;
+      case EMACS_KEY:
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "HostKeyboard::Key",
+            [key = packet.key] { HostKeyboard::Key(key); }));
+        break;
+      case EMACS_TEXT: {
+        const size_t length = size - offsetof(emacs_text, text);
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "HostKeyboard::Text",
+            [view = packet.text.view,
+             text = nsCString(packet.text.text, length)] {
+              HostKeyboard::Text(view, text);
+            }));
+        break;
+      }
     }
   }
 }
@@ -325,6 +500,32 @@ void FrameChannel::Release(uint32_t aBuffer) {
 
 void HostSetCursor(uint32_t aView, const char* aName) {
   FrameChannel::Get().SendCursor(aView, aName);
+}
+
+TextEventDispatcherListener* HostKeyboardListener() {
+  return HostKeyboard::Get();
+}
+
+void HostSetInputContext(uint32_t aView, const InputContext& aContext,
+                         const InputContextAction& aAction) {
+  emacs_view_focus focus{EMACS_VIEW_FOCUS, aView};
+  focus.editable = aContext.mIMEState.mEnabled == IMEEnabled::Password ? 2
+                   : aContext.mIMEState.IsEditable()                  ? 1
+                                                                      : 0;
+  focus.change = aAction.mFocusChange == InputContextAction::GOT_FOCUS
+                     ? EMACS_FOCUS_GOT
+                 : aAction.mFocusChange == InputContextAction::LOST_FOCUS
+                     ? EMACS_FOCUS_LOST
+                     : EMACS_FOCUS_SAME;
+  // A click in the focused field changes nothing but comes from the user too.
+  focus.user = aAction.mCause != InputContextAction::CAUSE_UNKNOWN &&
+               aAction.mCause != InputContextAction::CAUSE_UNKNOWN_CHROME;
+  FrameChannel::Get().SendPacket(focus);
+}
+
+void HostSetScreen(uint32_t aView, bool aFullscreen, bool aPointerLocked) {
+  FrameChannel::Get().SendPacket(
+      emacs_view_screen{EMACS_VIEW_SCREEN, aView, aFullscreen, aPointerLocked});
 }
 
 HostNativeLayerRoot::HostNativeLayerRoot(uint32_t aView) : mView(aView) {
