@@ -3,11 +3,15 @@
 
     check.py OUTDIR producer [SECONDS]
     check.py OUTDIR gecko URL [SECONDS]
+    check.py OUTDIR emacs EMACS URL [SECONDS [ELISP]]
 
 The frames come from the stand-in producer, or from Gecko driven by
-../host.py.  GECKO_* environment variables reach Gecko with the prefix
-stripped.  Leaves niri.log, viewer.log, producer.log and shot-N.png in
-OUTDIR.  The nested niri opens a window on the desktop while this runs.
+../host.py.  With "emacs", the Emacs binary EMACS is the host instead of the
+viewer and runs ../host.el; it evaluates ELISP once the page had time to
+load, and the screenshot is taken after that.  GECKO_* environment variables
+reach Gecko with the prefix stripped.  Leaves niri.log, viewer.log,
+producer.log and shot-N.png in OUTDIR.  The nested niri opens a window on the
+desktop while this runs.
 """
 import glob, json, os, shutil, subprocess, sys, time
 
@@ -15,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 VIEWER = f"{HERE}/build/viewer"
 PRODUCER = f"{HERE}/build/producer"
 HOST = f"{HERE}/../host.py"
+HOST_EL = f"{HERE}/../host.el"
 GECKO = f"{HERE}/../../../../obj-emacs/dist/bin/gecko-emacs"
 
 CONFIG = """
@@ -35,8 +40,10 @@ def wait_for(test, what, seconds=15):
 out = os.path.abspath(sys.argv[1])
 kind = sys.argv[2]
 rest = sys.argv[3:]
-url = rest.pop(0) if kind == "gecko" else None
-seconds = float(rest[0]) if rest else 20
+emacs = rest.pop(0) if kind == "emacs" else None
+url = rest.pop(0) if kind != "producer" else None
+seconds = float(rest.pop(0)) if rest else 20
+elisp = rest.pop(0) if rest else "nil"
 os.makedirs(out, exist_ok=True)
 real_runtime = os.environ["XDG_RUNTIME_DIR"]
 # Short, because a Unix socket path is limited to 107 bytes.
@@ -57,15 +64,22 @@ try:
     niri_socket = wait_for(lambda: glob.glob(f"{runtime}/niri.*.sock"), "niri socket")[0]
     display = os.path.basename(niri_socket).split(".")[1]
     inner = dict(env, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=display, NIRI_SOCKET=niri_socket)
-    with open(f"{out}/viewer.log", "w") as log:
-        procs.append(subprocess.Popen([VIEWER, frames], env=inner, stdout=log, stderr=subprocess.STDOUT))
-    wait_for(lambda: os.path.exists(frames), "frames socket")
+    gecko_vars = {k[6:]: v for k, v in os.environ.items() if k.startswith("GECKO_")}
+    if kind != "emacs":
+        with open(f"{out}/viewer.log", "w") as log:
+            procs.append(subprocess.Popen([VIEWER, frames], env=inner, stdout=log, stderr=subprocess.STDOUT))
+        wait_for(lambda: os.path.exists(frames), "frames socket")
     with open(f"{out}/producer.log", "w") as log:
-        if kind == "gecko":
+        if kind == "emacs":
+            start = (f'(progn (gecko-host-demo "{GECKO}" "{url}")'
+                     f' (run-with-timer {seconds * 0.5} nil (lambda () {elisp})))')
+            producer = subprocess.Popen([emacs, "-Q", "-l", HOST_EL, "--eval", start],
+                                        env=dict(inner, **gecko_vars), stdout=log, stderr=subprocess.STDOUT)
+        elif kind == "gecko":
             # Gecko gets no Wayland display at all.
             gecko_env = {k: v for k, v in env.items() if k != "WAYLAND_DISPLAY"}
             gecko_env.update(MOZ_HEADLESS="1", EMACS_GECKO_FRAMES=frames)
-            gecko_env.update({k[6:]: v for k, v in os.environ.items() if k.startswith("GECKO_")})
+            gecko_env.update(gecko_vars)
             producer = subprocess.Popen(
                 [sys.executable, "-I", HOST, GECKO, url, "--seconds", str(seconds)],
                 env=gecko_env, stdout=log, stderr=subprocess.STDOUT)
