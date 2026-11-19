@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>{}</title>
+<!-- A page for input-test.el: every input it gets shows in its title. -->
+<style>
+  body { font: 16px sans-serif; margin: 0; }
+  #button, #field, #link { position: absolute; left: 20px; }
+  #button { top: 20px; width: 160px; height: 40px; }
+  #button:hover { background: gold; }
+  #field { top: 80px; width: 300px; height: 30px; }
+  #link { top: 130px; }
+  #tall { height: 3000px; }
+</style>
+<button id="button">button</button>
+<input id="field">
+<a id="link" href="#there">a link</a>
+<div id="tall"></div>
+<script>
+  const state = { clicks: 0, doubles: 0, text: "", taken: "", scroll: 0 };
+  const show = () => (document.title = JSON.stringify(state));
+  const button = document.getElementById("button");
+  const field = document.getElementById("field");
+  button.onclick = () => (state.clicks++, show());
+  button.ondblclick = () => (state.doubles++, show());
+  field.oninput = () => ((state.text = field.value), show());
+  // The page keeps "j" for itself wherever the focus is.
+  addEventListener("keydown", event => {
+    if (event.key == "j") {
+      event.preventDefault();
+      state.taken += "j";
+      show();
+    }
+  });
+  addEventListener("scroll", () => ((state.scroll = Math.round(scrollY)), show()));
+  show();
+</script>
