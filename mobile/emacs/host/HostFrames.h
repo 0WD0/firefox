@@ -1,0 +1,54 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#ifndef mozilla_widget_HostFrames_h
+#define mozilla_widget_HostFrames_h
+
+#include "mozilla/layers/NativeLayer.h"
+#include "nsTArray.h"
+
+namespace mozilla {
+
+namespace layers {
+class NativeLayerRemoteWayland;
+}  // namespace layers
+
+namespace widget {
+
+class DRMFormat;
+
+// The layer root of a view the host presents (gfxPlatform::HostPresentsFrames).
+// Its layers are drawn into dmabufs, and every finished frame goes to the host
+// on the frame channel, frames.h.
+class HostNativeLayerRoot final : public layers::NativeLayerRoot {
+ public:
+  explicit HostNativeLayerRoot(uint32_t aView);
+
+  already_AddRefed<layers::NativeLayer> CreateLayer(
+      const gfx::IntSize& aSize, bool aIsOpaque,
+      layers::SurfacePoolHandle* aSurfacePoolHandle) override;
+  already_AddRefed<layers::NativeLayer> CreateLayerForExternalTexture(
+      bool aIsOpaque) override;
+
+  void AppendLayer(layers::NativeLayer* aLayer) override;
+  void RemoveLayer(layers::NativeLayer* aLayer) override;
+  void SetLayers(const nsTArray<RefPtr<layers::NativeLayer>>& aLayers) override;
+
+  bool CommitToScreen() override;
+
+ private:
+  ~HostNativeLayerRoot() override;
+
+  const uint32_t mView;
+  RefPtr<DRMFormat> mFormat;
+  nsTArray<RefPtr<layers::NativeLayerRemoteWayland>> mLayers;
+  // The buffer of the frame sent last, so that a commit without a new frame
+  // sends nothing.
+  uint32_t mSent = 0;
+};
+
+}  // namespace widget
+}  // namespace mozilla
+
+#endif  // mozilla_widget_HostFrames_h

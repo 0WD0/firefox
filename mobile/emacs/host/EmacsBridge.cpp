@@ -4,10 +4,14 @@
 
 #include "EmacsBridge.h"
 
+#include "gfxPlatform.h"
 #include "js/JSON.h"
 #include "mozilla/ClearOnShutdown.h"
 #include "mozilla/StaticPtr.h"
+#include "mozilla/WidgetUtils.h"
 #include "mozilla/dom/ScriptSettings.h"
+#include "mozilla/widget/HeadlessWidget.h"
+#include "nsPIDOMWindow.h"
 
 using namespace mozilla;
 using namespace mozilla::widget;
@@ -66,6 +70,19 @@ nsEmacsBridge::SetSink(nsIEmacsHostSink* aSink) {
     ClearOnShutdown(&sSink);
   }
   sSink = aSink;
+  return NS_OK;
+}
+
+NS_IMETHODIMP
+nsEmacsBridge::ViewOf(mozIDOMWindowProxy* aWindow, uint32_t* aView) {
+  if (!gfxPlatform::HostPresentsFrames()) {
+    *aView = 0;
+    return NS_OK;
+  }
+  // Headless: every top-level widget is a HeadlessWidget.
+  nsCOMPtr<nsIWidget> widget =
+      WidgetUtils::DOMWindowToWidget(nsPIDOMWindowOuter::From(aWindow));
+  *aView = static_cast<HeadlessWidget*>(widget.get())->HostView();
   return NS_OK;
 }
 

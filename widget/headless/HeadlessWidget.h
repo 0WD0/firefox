@@ -5,6 +5,8 @@
 #ifndef HEADLESSWIDGET_H
 #define HEADLESSWIDGET_H
 
+#include <atomic>
+
 #include "CompositorWidget.h"
 #include "mozilla/dom/WheelEventBinding.h"
 #include "mozilla/widget/InProcessCompositorWidget.h"
@@ -41,6 +43,9 @@ namespace widget {
 class HeadlessWidget final : public nsIWidget {
  public:
   HeadlessWidget();
+
+  // Names this widget's frames to a host that presents them.
+  uint32_t HostView() const { return mHostView; }
 
   NS_INLINE_DECL_REFCOUNTING_INHERITED(HeadlessWidget, nsIWidget)
 
@@ -129,6 +134,8 @@ class HeadlessWidget final : public nsIWidget {
 
  private:
   ~HeadlessWidget();
+  static inline std::atomic<uint32_t> sLastHostView{0};
+  const uint32_t mHostView = ++sLastHostView;
   bool mEnabled;
   bool mVisible;
   bool mDestroyed;

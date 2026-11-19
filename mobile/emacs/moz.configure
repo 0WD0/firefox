@@ -15,6 +15,9 @@ imply_option("MOZ_APP_ID", "{1fa90726-ef28-458a-a9b5-5321821aa9a2}")
 imply_option("BROWSER_CHROME_URL", "chrome://geckoview/content/geckoview.xhtml")
 imply_option("--enable-updater", False)
 
+# Headless compositor widgets can hand their frames to the host (host/frames.h).
+set_define("MOZ_HOST_FRAMES", True)
+
 
 @depends(target)
 def check_target(target):

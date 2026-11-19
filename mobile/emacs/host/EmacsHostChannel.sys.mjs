@@ -10,11 +10,16 @@
  * Gecko to host:
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}   cb asks for a reply
  *   {t:"reply", cb, ok, data}                       answers a host event
+ *   {t:"opened", id, view}                          the session's window exists
  * Host to Gecko:
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}
  *   {t:"reply", cb, ok, data}
- *   {t:"open", id, initData, private?}              open a session window
+ *   {t:"open", id, width, height, initData, private?}
  *   {t:"close", id}
+ *
+ * "open" makes a session window of the given size in CSS pixels.  The view in
+ * "opened" names the session's frames on the frame channel (frames.h); it is
+ * 0 when Gecko shows the window itself.
  *
  * DISPATCHER is "" for the runtime, "view:ID" for a session, or a name
  * GeckoView asked for with EventDispatcher.byName.
@@ -176,11 +181,16 @@ export class EmacsHostChannel {
           null,
           VIEW_URL,
           message.id,
-          "chrome,dialog=0,remote,resizable" +
+          `chrome,dialog=0,remote,resizable,width=${message.width},height=${message.height}` +
             (message.private ? ",private" : ""),
           view
         );
         this.#windows.set(name, window);
+        this.#send({
+          t: "opened",
+          id: message.id,
+          view: Services.geckoviewBridge.viewOf(window),
+        });
         window.addEventListener(
           "load",
           () => {

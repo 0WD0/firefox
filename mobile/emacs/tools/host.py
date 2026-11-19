@@ -77,6 +77,8 @@ def main():
         {
             "t": "open",
             "id": "s1",
+            "width": 1024,
+            "height": 768,
             "initData": {
                 "settings": SETTINGS,
                 "modules": {name: True for name in MODULES},

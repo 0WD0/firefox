@@ -29,4 +29,10 @@ interface nsIEmacsHost : nsISupports
    * back as nsIGeckoViewView.initData.
    */
   nsIGeckoViewView createView(in ACString name, in AString initData);
+
+  /**
+   * The number that names WINDOW's frames on the frame channel, or 0 when
+   * Gecko shows the window itself.
+   */
+  unsigned long viewOf(in mozIDOMWindowProxy window);
 };

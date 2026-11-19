@@ -14,11 +14,17 @@ XPIDL_MODULE = "emacs_host"
 SOURCES += [
     "/widget/EventDispatcherBase.cpp",
     "EmacsBridge.cpp",
+    "HostFrames.cpp",
 ]
 
 EXPORTS.mozilla.widget += [
     "/widget/EventDispatcherBase.h",
+    "HostFrames.h",
 ]
+
+include("/ipc/chromium/chromium-config.mozbuild")
+
+CXXFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]
 
 XPCOM_MANIFESTS += [
     "components.conf",
