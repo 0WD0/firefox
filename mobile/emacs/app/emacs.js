@@ -17,6 +17,10 @@ pref("extensions.enabledScopes", 5);
 pref("extensions.installDistroAddons", false);
 pref("extensions.strictCompatibility", false);
 
+// The pool's buffers are whole views, not the native compositor's tiles, and
+// a view drawing at full speed reuses three of them.
+pref("gfx.webrender.compositor.surface-pool-size", 8);
+
 pref("media.geckoview.autoplay.request", true);
 // GeckoViewProgress reads this without a default.
 pref("page_load.progressbar_completion", 2);
