@@ -87,6 +87,14 @@ nsEmacsBridge::ViewOf(mozIDOMWindowProxy* aWindow, uint32_t* aView) {
 }
 
 NS_IMETHODIMP
+nsEmacsBridge::ForceClose(mozIDOMWindowProxy* aWindow) {
+  const nsCOMPtr<nsPIDOMWindowOuter> window =
+      nsPIDOMWindowOuter::From(aWindow);
+  window->ForceClose();
+  return NS_OK;
+}
+
+NS_IMETHODIMP
 nsEmacsBridge::CreateView(const nsACString& aName, const nsAString& aInitData,
                           nsIGeckoViewView** aResult) {
   RefPtr<EmacsView> view = new EmacsView(aName, aInitData);

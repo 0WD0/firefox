@@ -21,6 +21,7 @@
 
 (defvar pages-test-out nil "The file the results go to.")
 (defvar pages-test--results nil)
+(defvar pages-test--heard nil "The opener's address, which counts what it heard.")
 
 (defun pages-test--opener ()
   (gethash "s1" gecko-host--pages))
@@ -38,6 +39,9 @@
 (defun pages-test--names ()
   "Return the names of the pages, sorted."
   (sort (mapcar #'buffer-name (hash-table-values gecko-host--pages))))
+
+(defun pages-test--url ()
+  (buffer-local-value 'gecko-host--url (pages-test--opener)))
 
 (defun pages-test--shown ()
   "Return the name of the selected window's buffer."
@@ -67,12 +71,16 @@
     ((kill-buffer (window-buffer))
      (((pages-test--names) . ("*gecko: opener*"))
       ((pages-test--shown) . "*gecko: opener*")))
-    ;; A script's new window opens in front too.
+    ;; A script's new window opens in front too, and runs.
     ((pages-test--click 185)
      (((pages-test--shown) . "*gecko: tab visible*")
-      ((length (window-list)) . 1)))
+      ((length (window-list)) . 1)
+      ((and (string-match-p "#[0-9]+\\'" (pages-test--url)) t) . t)))
     ((kill-buffer (window-buffer))
      (((pages-test--shown) . "*gecko: opener*")))
+    ;; Its buffer killed, it is gone, and the opener hears no more of it.
+    ((setq pages-test--heard (pages-test--url))
+     (((equal (pages-test--url) pages-test--heard) . t)))
     ;; One it gives window features to is a popup, in another window.
     ((pages-test--click 135)
      (((pages-test--shown) . "*gecko: popup visible*")

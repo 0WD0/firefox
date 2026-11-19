@@ -3,7 +3,8 @@
 <title>opener</title>
 <!-- A page for pages-test.el: links and scripts that open pages.  Opened
      as ?page=NAME, it is one of those pages, and its title tells NAME and
-     whether it is visible. -->
+     whether it is visible.  The tab page tells its opener it is alive, which
+     counts the times in its fragment. -->
 <style>
   body { font: 16px sans-serif; margin: 0; }
   a, button { position: absolute; left: 20px; width: 200px; height: 30px; }
@@ -27,7 +28,12 @@
     if (name == "closer") {
       setTimeout(() => window.close(), 2000);
     }
+    if (name == "tab") {
+      setInterval(() => opener.postMessage("alive", "*"), 200);
+    }
   }
+  let heard = 0;
+  onmessage = () => history.replaceState(null, "", `#${++heard}`);
   document.getElementById("popup").onclick = () =>
     window.open("?page=popup", "popup", "width=300,height=200");
   document.getElementById("tab").onclick = () => window.open("?page=tab");

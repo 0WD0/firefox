@@ -250,7 +250,7 @@ export class EmacsHostChannel {
       }
       case "close": {
         const name = `view:${message.id}`;
-        this.#windows.get(name).close();
+        Services.geckoviewBridge.forceClose(this.#windows.get(name));
         this.#windows.delete(name);
         this.#views.delete(name);
         this.#held.delete(name);

@@ -35,4 +35,11 @@ interface nsIEmacsHost : nsISupports
    * Gecko shows the window itself.
    */
   unsigned long viewOf(in mozIDOMWindowProxy window);
+
+  /**
+   * Close WINDOW, a session window, at once, as GeckoView's app closes a
+   * session.  WINDOW.close() only asks the app to, with the request
+   * GeckoView:DOMWindowClose.
+   */
+  [can_run_script] void forceClose(in mozIDOMWindowProxy window);
 };
