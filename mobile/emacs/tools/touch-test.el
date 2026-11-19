@@ -23,7 +23,7 @@
 
 (defun touch-test--page (name)
   "Return the page's state NAME, which it shows in its title."
-  (let ((title (buffer-name gecko-host--buffer)))
+  (let ((title (buffer-name (gethash "s1" gecko-host--pages))))
     (gethash name (json-parse-string
                    (substring title (length "*gecko: ") -1)))))
 
@@ -37,7 +37,7 @@
 MOVES is a list of steps 16 ms apart; each step lists for every finger
 its X and Y on the page, nil once it is up.  The frame is taken to be in
 the corner of the output, as kiosk mode puts it."
-  (pcase-let ((`(,left ,top . ,_) (window-body-pixel-edges (gecko-host--window)))
+  (pcase-let ((`(,left ,top . ,_) (window-body-pixel-edges (with-current-buffer (gethash "s1" gecko-host--pages) (gecko-host--window))))
               (down nil))
     (cl-loop
      for step in moves for delay from 0 by 0.016

@@ -7,19 +7,30 @@
 ;;; Commentary:
 
 ;; The counterpart of host.py for an Emacs whose Wayland backend can show
-;; views: start Gecko, open one session, and show its picture over the
-;; window of the buffer *gecko*.  `gecko-host-browse' shows a URL there,
-;; starting `gecko-host-program' with the browser profile in
-;; `gecko-host-profile-directory' the first time; killing the buffer stops
-;; Gecko.  Tests start a throwaway session:
+;; views: start Gecko, and show each of its sessions, a page, over the
+;; windows of a buffer of its own.  `gecko-host-browse' shows a URL in a new
+;; page, starting `gecko-host-program' with the browser profile in
+;; `gecko-host-profile-directory' the first time; killing a page's buffer
+;; closes it, and Gecko stops with the last one.  Tests start a throwaway
+;; Gecko:
 ;;
 ;;     emacs -Q -L EVIL -l host.el \
 ;;       --eval '(gecko-host-demo "OBJDIR/dist/bin/BINARY" "https://example.org")'
 ;;
-;; The session follows the size of that window.  The pointer over it is
-;; the page's without this file doing anything: Emacs passes it on by
-;; itself, and only tells us when a button goes down there, so that we
-;; select the window.
+;; A page is as large as the window that shows it live, and draws nothing
+;; while no window shows it.  The pointer over it is the page's without
+;; this file doing anything: Emacs passes it on by itself, and only tells
+;; us when a button goes down there, so that we select the window.
+;;
+;; Pages open others as Firefox's tabs do.  A link the page opens in a new
+;; window, or one clicked with a modifier or the middle button, gets a page
+;; of its own: `pop-to-buffer' shows it in the opener's window, with the
+;; category `gecko-host', when it opens in front, and in another window,
+;; with the category `gecko-host-popup', when it is a popup, which the page
+;; asked for with window features.  One that opens in the background is
+;; only a buffer until something shows it, and one opened as a new window
+;; gets a frame.  `gecko-host-open' loads a URL in the page, or switches to
+;; the page that shows it.
 ;;
 ;; The keyboard follows Evil's states:
 ;;
@@ -67,8 +78,10 @@
 ;; sessions or not, and `gecko-host-update-extension' and
 ;; `gecko-host-uninstall-extension' update and remove it.
 ;;
-;; `gecko-host-follow-hint', `gecko-host-back', `gecko-host-forward',
-;; `gecko-host-open', `gecko-host-direct', `gecko-host-send-next-key',
+;; `gecko-host-follow-hint', `gecko-host-follow-hint-in-new-page',
+;; `gecko-host-follow-hint-in-background', `gecko-host-back',
+;; `gecko-host-forward', `gecko-host-open', `gecko-host-browse',
+;; `gecko-host-direct', `gecko-host-send-next-key',
 ;; `gecko-host-leave-field', `gecko-host-edit-field',
 ;; `gecko-host-cancel-key' and the extension commands have no keys; the
 ;; rest of the commands of a page are Appkit actions.
@@ -77,6 +90,7 @@
 
 (require 'cl-lib)
 (require 'delsel)
+(require 'subr-x)
 (require 'evil)
 
 (declare-function ffap-read-file-or-url "ffap" (prompt guess))
@@ -110,13 +124,24 @@
     (GeckoViewScroll . t) (GeckoViewSettings . t) (GeckoViewTab . t)))
 
 (defvar gecko-host--connection nil "The control channel to Gecko.")
-(defvar gecko-host--buffer nil "The buffer whose window shows the session.")
-(defvar gecko-host--view nil "The session's view number, once it is open.")
+(defvar gecko-host--pages (make-hash-table :test #'equal)
+  "The buffers of Gecko's sessions, the pages, by session id.")
+(defvar gecko-host--last-page 0 "The number of the page whose id Emacs made last.")
+(defvar-local gecko-host--id nil
+  "The id of the page's session; in the copy of a field, of the field's page.")
+(defvar-local gecko-host--view nil
+  "The view number of the page's session, once it is open; in the copy of
+a field, of the field's page.")
+(defvar-local gecko-host--load nil
+  "What the page loads once its session is open, as GeckoView:LoadUri's data.")
 (defvar gecko-host--field-buffer nil "The buffer with the copy of the field.")
 (defvar gecko-host--field-frame nil
   "The child frame that shows the copy of the field in the field's place.")
-(defvar gecko-host--size nil "The session's size as (WIDTH . HEIGHT).")
-(defvar gecko-host--focused nil "Whether the session has the keyboard.")
+(defvar-local gecko-host--size nil "The session's size as (WIDTH . HEIGHT).")
+(defvar-local gecko-host--active nil
+  "Whether the session draws, as a window shows it; `unknown' at first.")
+(defvar-local gecko-host--focused nil
+  "Whether the session has the keyboard; `unknown' at first.")
 (defvar gecko-host--callbacks (make-hash-table)
   "Functions that wait for Gecko's reply, by callback number.
 Each takes the reply's data and whether it is a success.")
@@ -129,53 +154,66 @@ Each takes the reply's data and whether it is a success.")
                        (concat (json-serialize message) "\n")))
 
 (defun gecko-host--event (event data)
-  "Send the session the GeckoView EVENT with DATA."
-  (gecko-host--send `((t . "event") (d . "view:s1") (e . ,event)
+  "Send the page's session the GeckoView EVENT with DATA."
+  (gecko-host--send `((t . "event") (d . ,(concat "view:" gecko-host--id))
+                      (e . ,event) (data . ,data))))
+
+(defun gecko-host--reply (message data)
+  "Answer Gecko's MESSAGE, which waits for it, with DATA."
+  (gecko-host--send `((t . "reply") (cb . ,(gethash "cb" message)) (ok . t)
                       (data . ,data))))
 
 ;;;; The view
 
 (defun gecko-host--window ()
-  "Return the window that shows the session live, or nil.
+  "Return the window that shows the page live, or nil.
 Of the windows that show its buffer, that is the one used last, as
 Emacs decides when it shows the view.  The others show the picture the
 view last had there."
-  (car (sort (get-buffer-window-list gecko-host--buffer nil t)
+  (car (sort (get-buffer-window-list nil nil t)
              :key #'window-use-time :reverse t)))
 
 (defun gecko-host--window-size ()
-  "Return (WIDTH . HEIGHT) of the session's window, or nil."
+  "Return (WIDTH . HEIGHT) of the page's window, or nil."
   (when-let* ((window (gecko-host--window)))
     (cons (window-body-width window t) (window-body-height window t))))
 
 (defun gecko-host--place (&rest _)
-  "Keep the view as large as the session's window, and the session too."
-  (when gecko-host--view
-    (pcase (gecko-host--window-size)
-      ((and size `(,width . ,height))
-       (unless (equal gecko-host--size size)
-         (setq gecko-host--size size)
-         ;; The view is the buffer's one character; redisplay puts it
-         ;; where that is.
-         (with-current-buffer gecko-host--buffer
-           (with-silent-modifications
-             (put-text-property
-              (point-min) (point-max) 'display
-              `(xwidget :view ,gecko-host--view
-                        :width ,width :height ,height))))
-         (gecko-host--send `((t . "resize") (id . "s1")
-                             (width . ,width) (height . ,height))))
-       ;; Editing the copy of its field is working in the page too.
-       (let ((focused (and (memq (window-buffer) (list gecko-host--buffer
-                                                       gecko-host--field-buffer))
-                           t)))
-         (unless (eq focused gecko-host--focused)
-           (setq gecko-host--focused focused)
-           ;; The keyboard is no longer the page's when its window is not.
-           (unless focused
-             (gecko-host-leave-direct))
-           (gecko-host--event "GeckoView:SetFocused"
-                              `((focused . ,(gecko-host--bool focused))))))))))
+  "Keep each page as large as its window, and drawing while it has one."
+  (let ((selected (window-buffer)))
+    ;; Editing the copy of its field is working in the page too.
+    (when (eq selected gecko-host--field-buffer)
+      (setq selected (buffer-local-value 'gecko-host--page selected)))
+    (dolist (page (hash-table-values gecko-host--pages))
+      (with-current-buffer page
+        (when gecko-host--view
+          (gecko-host--place-page (eq page selected)))))))
+
+(defun gecko-host--place-page (focused)
+  "Fit the page to its window, and give it the keyboard if FOCUSED."
+  (let ((size (gecko-host--window-size)))
+    (pcase size
+      ((and `(,width . ,height) (guard (not (equal size gecko-host--size))))
+       (setq gecko-host--size size)
+       ;; The view is the buffer's one character; redisplay puts it where
+       ;; that is.
+       (with-silent-modifications
+         (put-text-property (point-min) (point-max) 'display
+                            `(xwidget :view ,gecko-host--view
+                                      :width ,width :height ,height)))
+       (gecko-host--send `((t . "resize") (id . ,gecko-host--id)
+                           (width . ,width) (height . ,height)))))
+    (unless (eq (and size t) gecko-host--active)
+      (setq gecko-host--active (and size t))
+      (gecko-host--event "GeckoView:SetActive"
+                         `((active . ,(gecko-host--bool gecko-host--active))))))
+  (unless (eq focused gecko-host--focused)
+    (setq gecko-host--focused focused)
+    ;; The keyboard is no longer the page's when its window is not.
+    (unless focused
+      (gecko-host-leave-direct))
+    (gecko-host--event "GeckoView:SetFocused"
+                       `((focused . ,(gecko-host--bool focused))))))
 
 ;;;; The keyboard
 
@@ -187,13 +225,13 @@ view last had there."
 (defvar-local gecko-host--forwarding nil
   "Non-nil in the session's buffer while its keys go to the page.")
 
-(defvar gecko-host--field nil
+(defvar-local gecko-host--field nil
   "What has the page's keyboard focus: nil, `text' or `password'.")
-(defvar gecko-host--field-insert nil
+(defvar-local gecko-host--field-insert nil
   "Non-nil when insert state began because the user focused a field.")
-(defvar gecko-host--screen-state nil
+(defvar-local gecko-host--screen-state nil
   "The Evil state to return to when the page leaves fullscreen.")
-(defvar gecko-host--direct nil
+(defvar-local gecko-host--direct nil
   "Non-nil while the page has the whole keyboard; `auto' if it took it.")
 
 (defun gecko-host-key ()
@@ -229,7 +267,7 @@ That is before Emacs dropped a shift it had no binding for, say."
 (defun gecko-host--page (op &optional fields)
   "Carry out the operation OP in the page, with FIELDS, an alist.
 See EmacsCommandChild.sys.mjs for the operations."
-  (gecko-host--send `((t . "page") (id . "s1") (op . ,op) ,@fields)))
+  (gecko-host--send `((t . "page") (id . ,gecko-host--id) (op . ,op) ,@fields)))
 
 (defun gecko-host--query (op &optional fields)
   "Carry out the operation OP in the page and return its answer."
@@ -408,6 +446,7 @@ key by key."
 (defvar-local gecko-host--multiline nil "Whether the field has lines.")
 (defvar-local gecko-host--told nil
   "The field's selection as (ANCHOR . FOCUS), as the page has it lately.")
+(defvar-local gecko-host--page nil "The page whose field the buffer is a copy of.")
 (defvar gecko-host--applying nil "Non-nil while the copy takes the page's changes.")
 
 (defun gecko-host--field-buffer ()
@@ -463,9 +502,10 @@ key by key."
 
 (defun gecko-host--field (generation serial start end text anchor focus flags)
   "Follow the page's field into its copy; see `wayland-view-listen'."
-  (with-current-buffer (gecko-host--field-buffer)
-    (let ((inhibit-read-only t)
-          (gecko-host--applying t))
+  (let ((page (current-buffer))
+        (inhibit-read-only t)
+        (gecko-host--applying t))
+    (with-current-buffer (gecko-host--field-buffer)
       (cond
        ((memq 'gone flags)
         (when (eql generation gecko-host--generation)
@@ -473,7 +513,10 @@ key by key."
                 buffer-read-only t)
           (gecko-host--hide-field-frame)))
        ((memq 'new flags)
-        (setq gecko-host--generation generation
+        (setq gecko-host--page page
+              gecko-host--id (buffer-local-value 'gecko-host--id page)
+              gecko-host--view (buffer-local-value 'gecko-host--view page)
+              gecko-host--generation generation
               gecko-host--serial 0
               gecko-host--multiline (and (memq 'multiline flags) t)
               buffer-read-only nil
@@ -506,10 +549,17 @@ key by key."
   (gecko-host--show-field-frame)
   (gecko-host--enter-field))
 
+(defun gecko-host--field-page ()
+  "Return the page whose field has a copy, or nil."
+  (and (buffer-live-p gecko-host--field-buffer)
+       (buffer-local-value 'gecko-host--page gecko-host--field-buffer)))
+
 (defun gecko-host--show-field-frame ()
   "Put the frame of the field's copy in the field's place, as large as it."
-  (pcase-let ((`(,generation ,_x ,_y ,width ,height . ,look) gecko-host--box))
-    (if (not (and gecko-host-field-in-page
+  (pcase-let* ((`(,generation ,_x ,_y ,width ,height . ,look) gecko-host--box)
+               (page (gecko-host--field-page))
+               (window (and page (with-current-buffer page (gecko-host--window)))))
+    (if (not (and gecko-host-field-in-page window
                   (eql generation (buffer-local-value 'gecko-host--generation
                                                       (gecko-host--field-buffer)))
                   (> width 0) (> height 0)))
@@ -517,7 +567,7 @@ key by key."
       ;; As small as the field, even if that is less than a few lines.
       (let ((frame-resize-pixelwise t)
             (window-min-height 1)
-            (parent (window-frame (gecko-host--window))))
+            (parent (window-frame window)))
         (unless (frame-live-p gecko-host--field-frame)
           (setq gecko-host--field-frame
                 (make-frame
@@ -552,7 +602,8 @@ key by key."
                      generation)
           (set-frame-parameter gecko-host--field-frame 'gecko-host-field
                                generation)
-          (wayland-view-field-frame gecko-host--field-frame gecko-host--view
+          (wayland-view-field-frame gecko-host--field-frame
+                                    (buffer-local-value 'gecko-host--view page)
                                     generation))
         (make-frame-visible gecko-host--field-frame)))))
 
@@ -578,7 +629,8 @@ typing in the field and the frame shows."
   (when (and (eq frame gecko-host--field-frame)
              (eq (selected-frame) frame)
              (not (eq (old-selected-frame) frame)))
-    (setq gecko-host--field-insert t)
+    (with-current-buffer (gecko-host--field-page)
+      (setq gecko-host--field-insert t))
     (with-current-buffer gecko-host--field-buffer
       (unless (evil-insert-state-p)
         (evil-insert-state)))))
@@ -592,7 +644,8 @@ typing in the field and the frame shows."
     (let ((parent (frame-parent gecko-host--field-frame)))
       (x-focus-frame parent t)
       (select-frame parent)
-      (when-let* ((window (gecko-host--window)))
+      (when-let* ((page (gecko-host--field-page))
+                  (window (with-current-buffer page (gecko-host--window))))
         (select-window window)))))
 
 (defun gecko-host--hide-field-frame ()
@@ -609,7 +662,7 @@ typing in the field and the frame shows."
   "Edit the field that has the page's focus in its copy.
 The copy goes on in the Evil state the page's buffer was in."
   (interactive)
-  (let ((state (buffer-local-value 'evil-state gecko-host--buffer)))
+  (let ((state (buffer-local-value 'evil-state (gecko-host--field-page))))
     (unless (buffer-local-value 'gecko-host--generation
                                 (gecko-host--field-buffer))
       (user-error "No field in the page has the focus"))
@@ -653,8 +706,9 @@ The copy goes on in the Evil state the page's buffer was in."
 
 ;;;; Browsing
 
-(defvar gecko-host--url nil "The address of the page the session shows.")
-(defvar gecko-host--search nil
+(defvar-local gecko-host--url nil "The address of the page the session shows.")
+(defvar-local gecko-host--title nil "The title of the page the session shows.")
+(defvar-local gecko-host--search nil
   "The last search in the page, as (TEXT . BACKWARD).")
 
 (defun gecko-host--select (&rest _)
@@ -679,11 +733,14 @@ the selection, in the direction of SIGN."
   "Find text in the page as it is typed, BACKWARD with a prefix argument.
 The match is selected, for visual state to start from."
   (interactive "P")
-  (let ((find (lambda (&rest _)
-                (gecko-host--page "find" `((text . ,(minibuffer-contents-no-properties))
-                                           (backward . ,(gecko-host--bool backward))
-                                           (again . :false)))))
-        text)
+  (let* ((page (current-buffer))
+         (find (lambda (&rest _)
+                 (let ((text (minibuffer-contents-no-properties)))
+                   (with-current-buffer page
+                     (gecko-host--page "find" `((text . ,text)
+                                                (backward . ,(gecko-host--bool backward))
+                                                (again . :false)))))))
+         text)
     (gecko-host--page "findBegin")
     (unwind-protect
         (setq text (minibuffer-with-setup-hook
@@ -725,8 +782,9 @@ The match is selected, for visual state to start from."
   "The characters that link hints are made of."
   :type 'string)
 
-(defun gecko-host-follow-hint ()
-  "Label what can be clicked in the page, and click the one whose label is typed."
+(defun gecko-host-follow-hint (&optional where)
+  "Label what can be clicked in the page, and click the one whose label is typed.
+WHERE, `foreground' or `background', opens a link in a new page instead."
   (interactive)
   (let* ((count (gecko-host--query "hints" `((chars . ,gecko-host-hint-chars))))
          (length (if (zerop count) 0 (max 1 (ceiling (log count (length gecko-host-hint-chars))))))
@@ -742,11 +800,23 @@ The match is selected, for visual state to start from."
           (user-error "No such hint"))
         (setq typed (concat typed (string char)))
         (gecko-host--page "hintsFilter" `((typed . ,typed)))))
-    (setq picked (gecko-host--query "hintsPick" `((label . ,typed))))
+    (setq picked (gecko-host--query "hintsPick"
+                                    `((label . ,typed)
+                                      ,@(and where `((where . ,(symbol-name where)))))))
     (when picked
       (setq gecko-host--field-insert t)
       (evil-insert-state)
       (gecko-host--enter-field))))
+
+(defun gecko-host-follow-hint-in-new-page ()
+  "Open the link whose label is typed in a new page, in front."
+  (interactive)
+  (gecko-host-follow-hint 'foreground))
+
+(defun gecko-host-follow-hint-in-background ()
+  "Open the link whose label is typed in a new page, behind this one."
+  (interactive)
+  (gecko-host-follow-hint 'background))
 
 (defun gecko-host-activate ()
   "Do what Return does to what has the page's focus."
@@ -784,10 +854,26 @@ The match is selected, for visual state to start from."
   (interactive)
   (gecko-host--event "GeckoView:Reload" '((flags . 0))))
 
+(defun gecko-host--page-showing (url)
+  "Return a page that shows URL, or nil."
+  (seq-find (lambda (page) (equal (buffer-local-value 'gecko-host--url page) url))
+            (hash-table-values gecko-host--pages)))
+
+(defun gecko-host--read-url (prompt &optional default)
+  "Read a URL with PROMPT, completing those of the pages."
+  (completing-read prompt
+                   (delete-dups (mapcar (lambda (page)
+                                          (buffer-local-value 'gecko-host--url page))
+                                        (hash-table-values gecko-host--pages)))
+                   nil nil nil nil default))
+
 (defun gecko-host-open (url)
-  "Show URL in the session."
-  (interactive (list (read-string "URL: " gecko-host--url)))
-  (gecko-host--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0))))
+  "Show URL in this page, or switch to another page that shows it."
+  (interactive (list (gecko-host--read-url "Open: " gecko-host--url)))
+  (if-let* ((page (gecko-host--page-showing url))
+            ((not (eq page (current-buffer)))))
+      (pop-to-buffer-same-window page)
+    (gecko-host--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0)))))
 
 ;; Evil's commands of visual state move the page's selection.
 (evil-define-key* 'visual gecko-host-mode-map
@@ -824,45 +910,37 @@ The match is selected, for visual state to start from."
 
 ;;;; What the page does
 
-(defun gecko-host--in-buffer (function)
-  (with-current-buffer gecko-host--buffer
-    (funcall function)))
-
 (defun gecko-host--focus (editable change user)
   "Follow the page's keyboard focus into and out of fields."
   (setq gecko-host--field editable)
-  (gecko-host--in-buffer
-   (lambda ()
-     ;; A click in the field a script focused counts as the user's choice.
-     (cond ((and editable user (not (eq change 'lost)) (not gecko-host--direct))
-            (setq gecko-host--field-insert t)
-            (evil-insert-state)
-            (gecko-host--enter-field))
-           ;; Focus passes through nothing on its way from one element to
-           ;; another; only where it stays counts.
-           ((and gecko-host--field-insert (not editable))
-            (run-with-timer 0.1 nil #'gecko-host--left-field))))))
+  ;; A click in the field a script focused counts as the user's choice.
+  (cond ((and editable user (not (eq change 'lost)) (not gecko-host--direct))
+         (setq gecko-host--field-insert t)
+         (evil-insert-state)
+         (gecko-host--enter-field))
+        ;; Focus passes through nothing on its way from one element to
+        ;; another; only where it stays counts.
+        ((and gecko-host--field-insert (not editable))
+         (run-with-timer 0.1 nil #'gecko-host--left-field (current-buffer)))))
 
-(defun gecko-host--left-field ()
-  "Return to normal state if the field insert state was for has no focus."
-  (when (and gecko-host--field-insert (not gecko-host--field))
-    (setq gecko-host--field-insert nil)
-    (gecko-host--leave-field-frame)
-    (gecko-host--in-buffer
-     (lambda ()
-       (when (evil-insert-state-p)
-         (evil-normal-state))))))
+(defun gecko-host--left-field (page)
+  "Return PAGE to normal state if the field insert state was for has no focus."
+  (when (buffer-live-p page)
+    (with-current-buffer page
+      (when (and gecko-host--field-insert (not gecko-host--field))
+        (setq gecko-host--field-insert nil)
+        (gecko-host--leave-field-frame)
+        (when (evil-insert-state-p)
+          (evil-normal-state))))))
 
 (defun gecko-host--screen (fullscreen locked)
   "Follow the page into and out of fullscreen and holding the pointer."
-  (gecko-host--in-buffer
-   (lambda ()
-     (cond ((and fullscreen (not gecko-host--screen-state))
-            (setq gecko-host--screen-state evil-state)
-            (evil-insert-state))
-           ((and (not fullscreen) gecko-host--screen-state)
-            (evil-change-state gecko-host--screen-state)
-            (setq gecko-host--screen-state nil)))))
+  (cond ((and fullscreen (not gecko-host--screen-state))
+         (setq gecko-host--screen-state evil-state)
+         (evil-insert-state))
+        ((and (not fullscreen) gecko-host--screen-state)
+         (evil-change-state gecko-host--screen-state)
+         (setq gecko-host--screen-state nil)))
   (cond ((and locked (not gecko-host--direct))
          (condition-case nil
              (gecko-host-direct 'auto)
@@ -872,25 +950,27 @@ direct input to give it the keyboard"))))
         ((and (not locked) (eq gecko-host--direct 'auto))
          (gecko-host-leave-direct))))
 
+(defun gecko-host--view-page (view)
+  "Return the page whose session's view is VIEW, or nil."
+  (seq-find (lambda (page) (eql (buffer-local-value 'gecko-host--view page) view))
+            (hash-table-values gecko-host--pages)))
+
 (defun gecko-host-view-event (event)
-  "Follow what happens in the session's view."
+  "Follow what happens in the view of a page."
   (interactive "e")
-  (pcase event
-    (`(xwidget-event press ,(pred (eql gecko-host--view)))
-     ;; A click in the field gives it back, as its focus event says.
-     (gecko-host--leave-field-frame)
-     (when-let* ((window (gecko-host--window)))
-       (select-window window)))
-    (`(xwidget-event focus ,(pred (eql gecko-host--view)) ,editable ,change
-                     ,user)
-     (gecko-host--focus editable change user))
-    (`(xwidget-event screen ,(pred (eql gecko-host--view)) ,fullscreen
-                     ,locked)
-     (gecko-host--screen fullscreen locked))
-    (`(xwidget-event field ,(pred (eql gecko-host--view)) . ,field)
-     (apply #'gecko-host--field field))
-    (`(xwidget-event field-box ,(pred (eql gecko-host--view)) . ,box)
-     (apply #'gecko-host--field-box box))))
+  (pcase-let ((`(xwidget-event ,kind ,view . ,arguments) event))
+    (when-let* ((page (gecko-host--view-page view)))
+      (with-current-buffer page
+        (pcase kind
+          ('press
+           ;; A click in the field gives it back, as its focus event says.
+           (gecko-host--leave-field-frame)
+           (when-let* ((window (gecko-host--window)))
+             (select-window window)))
+          ('focus (apply #'gecko-host--focus arguments))
+          ('screen (apply #'gecko-host--screen arguments))
+          ('field (apply #'gecko-host--field arguments))
+          ('field-box (apply #'gecko-host--field-box arguments)))))))
 
 (define-key special-event-map [xwidget-event] #'gecko-host-view-event)
 
@@ -907,7 +987,7 @@ direct input to give it the keyboard"))))
   (setq emulation-mode-map-alists
         (cons 'gecko-host--direct-maps
               (delq 'gecko-host--direct-maps emulation-mode-map-alists)))
-  (add-hook 'kill-buffer-hook #'gecko-host--quit nil t)
+  (add-hook 'kill-buffer-hook #'gecko-host--close nil t)
   (add-hook 'evil-insert-state-entry-hook #'gecko-host--forward nil t)
   (add-hook 'evil-insert-state-exit-hook #'gecko-host--stop-forwarding nil t)
   (add-hook 'evil-visual-state-entry-hook #'gecko-host--select nil t)
@@ -1304,47 +1384,91 @@ DATA is the event's, and CALLBACK Gecko's for the answer."
 
 ;;;; The channel
 
+(defun gecko-host--message-page (message)
+  "Return the page MESSAGE is about, or nil."
+  (gethash (or (gethash "id" message)
+               (string-remove-prefix "view:" (gethash "d" message "")))
+           gecko-host--pages))
+
+(defconst gecko-host--where
+  '((2 . popup) (5 . background))
+  "Where a new page goes, by the nsIBrowserDOMWindow OPEN_* Gecko asks
+for; elsewhere it goes in front.")
+
 (defun gecko-host--receive (message)
-  (pcase (gethash "t" message)
-    ("opened"
-     (setq gecko-host--view (gethash "view" message)
-           gecko-host--size nil)
-     (gecko-host--place))
-    ("reply"
-     (let* ((number (gethash "cb" message))
-            (function (gethash number gecko-host--callbacks)))
-       (remhash number gecko-host--callbacks)
-       (funcall function (gethash "data" message)
-                (eq (gethash "ok" message) t))))
-    ("event"
-     (pcase (gethash "e" message)
-       ("GeckoView:PageTitleChanged"
-        (with-current-buffer gecko-host--buffer
-          (rename-buffer
-           (format "*gecko: %s*" (gethash "title" (gethash "data" message)))
-           t)))
-       ("Emacs:WebAuthn"
-        (gecko-host--key-prompt (gethash "data" message) (gethash "cb" message)))
-       ((or "GeckoView:WebExtension:InstallPrompt"
-            "GeckoView:WebExtension:UpdatePrompt"
-            "GeckoView:WebExtension:OptionalPrompt")
-        (run-at-time 0 nil #'gecko-host--extension-ask (gethash "e" message)
-                     (gethash "data" message) (gethash "cb" message)))
-       ((or "GeckoView:WebExtension:OnInstalled"
-            "GeckoView:WebExtension:OnUninstalled"
-            "GeckoView:WebExtension:OnEnabled"
-            "GeckoView:WebExtension:OnDisabled"
-            "GeckoView:WebExtension:OnOptionalPermissionsChanged")
-        (gecko-host--list-extensions))
-       ("GeckoView:LocationChange"
-        (setq gecko-host--url (gethash "uri" (gethash "data" message))))
-       ("GeckoView:PageStart"
-        ;; A new page has no field the user chose.
-        (gecko-host--in-buffer
-         (lambda ()
-           (setq gecko-host--field-insert nil)
-           (when (and (evil-insert-state-p) (not gecko-host--screen-state))
-             (evil-normal-state)))))))))
+  (let ((page (gecko-host--message-page message))
+        (data (gethash "data" message)))
+    (pcase (gethash "t" message)
+      ;; What a page said on its way out is moot.
+      ((guard (and (not page) (or (gethash "id" message)
+                                  (string-prefix-p "view:" (gethash "d" message ""))))))
+      ("opened"
+       (with-current-buffer page
+         (setq gecko-host--view (gethash "view" message)
+               gecko-host--size nil
+               gecko-host--active 'unknown
+               gecko-host--focused 'unknown))
+       (gecko-host--place))
+      ("reply"
+       (let* ((number (gethash "cb" message))
+              (function (gethash number gecko-host--callbacks)))
+         (remhash number gecko-host--callbacks)
+         (funcall function data (eq (gethash "ok" message) t))))
+      ("event"
+       (gecko-host--receive-event (gethash "e" message) page data message)))))
+
+(defun gecko-host--receive-event (event page data message)
+  "Follow Gecko's EVENT with DATA, of PAGE or of Gecko's runtime when nil.
+MESSAGE is the whole message."
+  (pcase event
+    ("GeckoView:PageTitleChanged"
+     (with-current-buffer page
+       (setq gecko-host--title (gethash "title" data))
+       (gecko-host--rename)))
+    ("GeckoView:LocationChange"
+     (with-current-buffer page
+       (setq gecko-host--url (gethash "uri" data))
+       (gecko-host--rename)))
+    ;; Gecko loads it.
+    ("GeckoView:OnLoadRequest" (gecko-host--reply message :false))
+    ("GeckoView:OnNewSession"
+     (gecko-host--new-page (alist-get (gethash "where" data) gecko-host--where
+                                      'foreground)
+                           (gethash "newSessionId" data) nil page)
+     (gecko-host--reply message t))
+    ("Emacs:OpenLink"
+     (gecko-host--new-page (intern (gethash "where" data)) nil
+                           `((uri . ,(gethash "uri" data)) (flags . 0)
+                             (referrerSessionId
+                              . ,(buffer-local-value 'gecko-host--id page)))
+                           page))
+    ("GeckoView:DOMWindowClose" (kill-buffer page))
+    ("Emacs:WebAuthn"
+     (gecko-host--key-prompt data (gethash "cb" message)))
+    ((or "GeckoView:WebExtension:InstallPrompt"
+         "GeckoView:WebExtension:UpdatePrompt"
+         "GeckoView:WebExtension:OptionalPrompt")
+     (run-at-time 0 nil #'gecko-host--extension-ask event data
+                  (gethash "cb" message)))
+    ((or "GeckoView:WebExtension:OnInstalled"
+         "GeckoView:WebExtension:OnUninstalled"
+         "GeckoView:WebExtension:OnEnabled"
+         "GeckoView:WebExtension:OnDisabled"
+         "GeckoView:WebExtension:OnOptionalPermissionsChanged")
+     (gecko-host--list-extensions))
+    ("GeckoView:PageStart"
+     ;; A new page has no field the user chose.
+     (with-current-buffer page
+       (setq gecko-host--field-insert nil)
+       (when (and (evil-insert-state-p) (not gecko-host--screen-state))
+         (evil-normal-state))))))
+
+(defun gecko-host--rename ()
+  "Name the page after its title, or its address until it has one."
+  (rename-buffer (format "*gecko: %s*" (if (member gecko-host--title '(nil ""))
+                                           gecko-host--url
+                                         gecko-host--title))
+                 t))
 
 (defun gecko-host--filter (process chunk)
   (let ((lines (split-string (concat (process-get process 'pending) chunk)
@@ -1353,33 +1477,76 @@ DATA is the event's, and CALLBACK Gecko's for the answer."
     (dolist (line (butlast lines))
       (gecko-host--receive (json-parse-string line)))))
 
-(defun gecko-host--connected (url)
-  (pcase-let ((`(,width . ,height) (gecko-host--window-size)))
-    (gecko-host--send `((t . "open") (id . "s1")
-                        (width . ,width) (height . ,height)
-                        (initData . ((settings . ,gecko-host-settings)
-                                     (modules . ,gecko-host-modules)))))
-    (gecko-host--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0)))))
+(defun gecko-host--new-page (where &optional id load opener)
+  "Make a page for the session ID, a new one by default, and show it WHERE.
+WHERE is `foreground', `background', `popup' or `window'; OPENER is the
+page it comes from, whose window it shows in when in front.  Once its
+session is open, the page loads LOAD, GeckoView:LoadUri's data.  Return
+the page."
+  (let ((page (generate-new-buffer "*gecko*")))
+    (with-current-buffer page
+      (gecko-host-mode)
+      (setq gecko-host--id (or id (format "s%d" (cl-incf gecko-host--last-page)))
+            gecko-host--load load))
+    (puthash (buffer-local-value 'gecko-host--id page) page gecko-host--pages)
+    (unless (eq where 'background)
+      (when-let* ((window (and (buffer-live-p opener)
+                               (with-current-buffer opener (gecko-host--window)))))
+        (gecko-host--leave-field-frame)
+        (select-window window))
+      (pop-to-buffer page (pcase where
+                            ('foreground '((display-buffer-same-window)
+                                           (category . gecko-host)))
+                            ('popup '(nil (category . gecko-host-popup)))
+                            ('window '((display-buffer-pop-up-frame)
+                                       (category . gecko-host))))))
+    (when (process-live-p gecko-host--connection)
+      (gecko-host--open-session page))
+    page))
 
-(defun gecko-host-demo (binary url &optional profile)
-  "Start the Gecko BINARY and show URL in the selected window.
-Gecko keeps its browser profile in PROFILE, by default a throwaway one."
+(defun gecko-host--open-session (page)
+  "Open the session of PAGE, as large as its window or the selected one."
+  (with-current-buffer page
+    (pcase-let ((`(,width . ,height)
+                 (or (gecko-host--window-size)
+                     (cons (window-body-width nil t) (window-body-height nil t)))))
+      (gecko-host--send `((t . "open") (id . ,gecko-host--id)
+                          (width . ,width) (height . ,height)
+                          (initData . ((settings . ,gecko-host-settings)
+                                       (modules . ,gecko-host-modules))))))
+    (when gecko-host--load
+      (gecko-host--event "GeckoView:LoadUri" gecko-host--load)
+      (setq gecko-host--load nil))))
+
+(defun gecko-host--close ()
+  "Close the page's session; Gecko stops with the last page."
+  (remhash gecko-host--id gecko-host--pages)
+  (when (process-live-p gecko-host--connection)
+    (gecko-host--send `((t . "close") (id . ,gecko-host--id))))
+  (when (eq (gecko-host--field-page) (current-buffer))
+    (gecko-host--hide-field-frame)
+    (with-current-buffer gecko-host--field-buffer
+      (setq gecko-host--generation nil gecko-host--page nil buffer-read-only t)))
+  (when (hash-table-empty-p gecko-host--pages)
+    (gecko-host--quit)))
+
+(defun gecko-host--start (binary profile)
+  "Start the Gecko BINARY with the browser profile in PROFILE, or a throwaway one."
   (let* ((directory (make-temp-file "gecko-host-" t))
          (control (expand-file-name "host.sock" directory))
          (frames (expand-file-name "frames.sock" directory))
          (profile (or profile (expand-file-name "profile" directory))))
     (make-directory profile t)
-    (setq gecko-host--sockets directory
-          gecko-host--buffer (get-buffer-create "*gecko*"))
-    (pop-to-buffer-same-window gecko-host--buffer)
-    (gecko-host-mode)
+    (setq gecko-host--sockets directory)
     (wayland-view-listen frames)
     (push (make-network-process
            :name "gecko-host" :family 'local :service control :server t
            :coding 'utf-8 :noquery t :filter #'gecko-host--filter
            :log (lambda (_server connection _message)
                   (setq gecko-host--connection connection)
-                  (gecko-host--connected url)))
+                  ;; The pages made before Gecko came.
+                  (mapc #'gecko-host--open-session
+                        (hash-table-values gecko-host--pages))))
           gecko-host--processes)
     (let ((process-environment
            `(,(concat "EMACS_GECKO_SOCKET=" control)
@@ -1393,16 +1560,21 @@ Gecko keeps its browser profile in PROFILE, by default a throwaway one."
             gecko-host--processes))
     (add-hook 'window-state-change-functions #'gecko-host--place)))
 
+(defun gecko-host-demo (binary url &optional profile)
+  "Start the Gecko BINARY and show URL in the selected window.
+Gecko keeps its browser profile in PROFILE, by default a throwaway one."
+  (gecko-host--start binary profile)
+  (gecko-host--new-page 'foreground nil `((uri . ,url) (flags . 0))))
+
 (defun gecko-host--exited (process _event)
-  "Close the session whose Gecko PROCESS ended."
+  "Close the pages of the Gecko PROCESS, which ended."
   (unless (process-live-p process)
     (message "Gecko exited: %s" (string-trim (process-status process)))
-    (if (buffer-live-p gecko-host--buffer)
-        (kill-buffer gecko-host--buffer)
-      (gecko-host--quit))))
+    (mapc #'kill-buffer (hash-table-values gecko-host--pages))
+    (gecko-host--quit)))
 
 (defun gecko-host--quit ()
-  "Stop Gecko and forget its session."
+  "Stop Gecko and forget its pages."
   (remove-hook 'window-state-change-functions #'gecko-host--place)
   (dolist (process (cons gecko-host--connection gecko-host--processes))
     (when (process-live-p process)
@@ -1413,19 +1585,19 @@ Gecko keeps its browser profile in PROFILE, by default a throwaway one."
   (when gecko-host--sockets
     (delete-directory gecko-host--sockets t))
   (setq gecko-host--connection nil gecko-host--processes nil
-        gecko-host--sockets nil gecko-host--view nil gecko-host--size nil
-        gecko-host--focused nil gecko-host--field-frame nil
-        gecko-host--box nil gecko-host--url nil))
+        gecko-host--sockets nil gecko-host--field-frame nil gecko-host--box nil))
 
 ;;;###autoload
 (defun gecko-host-browse (url &rest _)
-  "Show URL in the Gecko session, starting Gecko for it first if need be.
-It takes the arguments of `browse-url-browser-function'."
-  (interactive (list (read-string "URL: " (thing-at-point 'url))))
-  (if (process-live-p gecko-host--connection)
-      (progn
-        (pop-to-buffer-same-window gecko-host--buffer)
-        (gecko-host-open url))
-    (gecko-host-demo gecko-host-program url gecko-host-profile-directory)))
+  "Show URL in a new page in front, starting Gecko for it first if need be.
+Typed, a URL that a page shows already switches to it.  It takes the
+arguments of `browse-url-browser-function'."
+  (interactive (list (gecko-host--read-url "Browse: " (thing-at-point 'url))))
+  (if-let* (((called-interactively-p 'any))
+            (page (gecko-host--page-showing url)))
+      (pop-to-buffer-same-window page)
+    (unless gecko-host--processes
+      (gecko-host--start gecko-host-program gecko-host-profile-directory))
+    (gecko-host--new-page 'foreground nil `((uri . ,url) (flags . 0)))))
 
 ;;; host.el ends here

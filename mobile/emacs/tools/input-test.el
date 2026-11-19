@@ -53,7 +53,7 @@
 The Emacs frame is taken to be in the corner of the output."
   (pcase-let ((`(,left ,top . ,_)
                (window-body-pixel-edges
-                (get-buffer-window gecko-host--buffer))))
+                (get-buffer-window (input-test--buffer)))))
     (input-test--wlrctl 'pointer 'move -10000 -10000)
     (input-test--wlrctl 'pointer 'move (+ left x) (+ top y))))
 
@@ -61,14 +61,22 @@ The Emacs frame is taken to be in the corner of the output."
   (input-test--move x y)
   (input-test--wlrctl 'pointer 'click))
 
+(defun input-test--buffer ()
+  "Return the page the test drives, the first one."
+  (gethash "s1" gecko-host--pages))
+
+(defun input-test--local (variable)
+  "Return the page's value of VARIABLE."
+  (buffer-local-value variable (input-test--buffer)))
+
 (defun input-test--page (name)
   "Return the page's state NAME, which it shows in its title."
-  (let ((title (buffer-name gecko-host--buffer)))
+  (let ((title (buffer-name (input-test--buffer))))
     (gethash name (json-parse-string
                    (substring title (length "*gecko: ") -1)))))
 
 (defun input-test--state ()
-  (buffer-local-value 'evil-state gecko-host--buffer))
+  (input-test--local 'evil-state))
 
 (defun input-test--field ()
   "Return the copy of the page's field, or nil if it has no field."
@@ -99,7 +107,7 @@ The Emacs frame is taken to be in the corner of the output."
   '(((progn (split-window-below)
             (select-window (next-window))
             (switch-to-buffer "*scratch*"))
-     (((eq (window-buffer) gecko-host--buffer) . nil)
+     (((eq (window-buffer) (input-test--buffer)) . nil)
       ;; The page's script put the focus in its field; that is no reason
       ;; to type there.
       ((input-test--page "focus") . "field")
@@ -107,7 +115,7 @@ The Emacs frame is taken to be in the corner of the output."
     ;; A press in the view selects its window, and a click in the field
     ;; the script focused is the user's choice of it.
     ((input-test--click 100 95)
-     (((eq (window-buffer) gecko-host--buffer) . t)
+     (((eq (window-buffer) (input-test--buffer)) . t)
       ((input-test--state) . insert)))
     ((input-test--feed 'escape)
      (((input-test--state) . normal)))
@@ -162,14 +170,14 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "scroll") . 0)))
     ;; Off the view, onto the mode line below it.
     ((input-test--move 100 (window-body-height
-                            (get-buffer-window gecko-host--buffer) t))
+                            (get-buffer-window (input-test--buffer)) t))
      (((input-test--page "over") . "out")))
     ((input-test--move 40 140)
      (((input-test--page "over") . "link")))
     ;; Evil's search finds text in the page and selects it.
     ((input-test--feed ?/ ?b ?e ?t ?a 'return)
      (((input-test--page "selection") . "beta")
-      (gecko-host--search . ("beta" . nil))))
+      ((input-test--local 'gecko-host--search) . ("beta" . nil))))
     ;; Visual state extends the page's selection, and yanking copies it.
     ((input-test--feed ?v ?e)
      (((input-test--state) . visual)
@@ -196,7 +204,7 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--in-field (delete-char -1) (insert "bc") (goto-char 3))
      (((input-test--page "text") . "x 中😀bc")))
     ;; What the page types comes back, where the copy's point put it.
-    ((wayland-view-send-key gecko-host--view ?Z)
+    ((wayland-view-send-key (input-test--local 'gecko-host--view) ?Z)
      (((input-test--page "text") . "x Z中😀bc") ((input-test--field) . "x Z中😀bc")))
     ;; So does what the page makes of an edit.
     ((input-test--in-field (goto-char (point-max)) (insert "!!"))
@@ -214,7 +222,7 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--in-field (erase-buffer) (insert "x 中"))
      (((input-test--page "text") . "x 中")))
     ((progn (quit-window)
-            (select-window (get-buffer-window gecko-host--buffer)))
+            (select-window (get-buffer-window (input-test--buffer))))
      (((input-test--page "focus") . "field") ((input-test--field) . "x 中")))
     ;; The copy takes the field's place in the page, and typing in the
     ;; field types there.
@@ -270,7 +278,7 @@ The Emacs frame is taken to be in the corner of the output."
       ((- (input-test--page "downs") input-test--downs) . 0)))
     ((gecko-host-leave-field)
      (((input-test--page "focus") . "") ((input-test--frame) . nil)
-      ((eq (window-buffer) gecko-host--buffer) . t)
+      ((eq (window-buffer) (input-test--buffer)) . t)
       ((input-test--state) . normal)))
     ;; The rest types to the page again.
     ((progn (setopt gecko-host-field-in-page nil)
@@ -291,28 +299,34 @@ The Emacs frame is taken to be in the corner of the output."
     ;; releases too, and none reach Emacs.
     ((progn (gecko-host-direct)
             (setq input-test--ups (input-test--page "ups")))
-     ((gecko-host--direct . t)))
+     (((input-test--local 'gecko-host--direct) . t)))
     ((input-test--wlrctl 'keyboard 'type "zz")
      (((input-test--page "text") . "x 中okzz") ((input-test--field) . "x 中okzz")
       ((- (input-test--page "ups") input-test--ups) . 2)
       ((input-test--state) . normal)))
     ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
-     ((gecko-host--direct . nil) ((input-test--page "text") . "x 中okzz")))
+     (((input-test--local 'gecko-host--direct) . nil)
+      ((input-test--page "text") . "x 中okzz")))
     ;; A page that takes the pointer gets the keyboard too.
     ((input-test--click 260 40)
-     (((input-test--page "locked") . t) (gecko-host--direct . auto)))
+     (((input-test--page "locked") . t)
+      ((input-test--local 'gecko-host--direct) . auto)))
     ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
-     ((gecko-host--direct . nil)))
+     (((input-test--local 'gecko-host--direct) . nil)))
     ;; In two windows, the page is live in the one used last, and the
     ;; other goes on showing it as it was there.
     ((progn (split-window-right) (other-window 1))
-     (((eq (gecko-host--window) (selected-window)) . t)
-      ((= (car gecko-host--size) (window-body-width nil t)) . t)))
+     (((eq (with-current-buffer (input-test--buffer) (gecko-host--window))
+           (selected-window)) . t)
+      ((= (car (input-test--local 'gecko-host--size)) (window-body-width nil t))
+       . t)))
     ((input-test--screenshot "two-windows")
      ())
     ((select-window (window-in-direction 'left))
-     (((eq (gecko-host--window) (selected-window)) . t)
-      ((= (car gecko-host--size) (window-body-width nil t)) . t)))
+     (((eq (with-current-buffer (input-test--buffer) (gecko-host--window))
+           (selected-window)) . t)
+      ((= (car (input-test--local 'gecko-host--size)) (window-body-width nil t))
+       . t)))
     ((input-test--screenshot "back")
      ())
     ;; In a frame of its own too, and the copy of the field takes the keys
@@ -320,8 +334,11 @@ The Emacs frame is taken to be in the corner of the output."
     ((progn (delete-other-windows)
             (setopt gecko-host-field-in-page t)
             (select-frame-set-input-focus (make-frame)))
-     (((eq (window-frame (gecko-host--window)) (selected-frame)) . t)))
-    ((with-current-buffer gecko-host--buffer (gecko-host-insert))
+     (((eq (window-frame (with-current-buffer (input-test--buffer)
+                            (gecko-host--window)))
+           (selected-frame))
+       . t)))
+    ((with-current-buffer (input-test--buffer) (gecko-host-insert))
      (((eq (frame-parent gecko-host--field-frame)
            (window-frame (gecko-host--window)))
        . t)
@@ -350,7 +367,7 @@ The Emacs frame is taken to be in the corner of the output."
             (write-region nil nil (concat input-test-out "-"
                                           (string-trim buffer "\\*" "\\*")))))
         ;; The page's state at the end.
-        (write-region (buffer-name gecko-host--buffer) nil
+        (write-region (buffer-name (input-test--buffer)) nil
                       (concat input-test-out "-title")))
     (eval (caar steps) t)
     (run-with-timer 0.5 nil #'input-test--step (cdr steps) (cadar steps))))
