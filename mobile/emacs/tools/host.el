@@ -117,9 +117,17 @@
 
 ;;;; The view
 
+(defun gecko-host--window ()
+  "Return the window that shows the session live, or nil.
+Of the windows that show its buffer, that is the one used last, as
+Emacs decides when it shows the view.  The others show the picture the
+view last had there."
+  (car (sort (get-buffer-window-list gecko-host--buffer nil t)
+             :key #'window-use-time :reverse t)))
+
 (defun gecko-host--window-size ()
   "Return (WIDTH . HEIGHT) of the session's window, or nil."
-  (when-let* ((window (get-buffer-window gecko-host--buffer t)))
+  (when-let* ((window (gecko-host--window)))
     (cons (window-body-width window t) (window-body-height window t))))
 
 (defun gecko-host--place (&rest _)
@@ -487,7 +495,7 @@ key by key."
       ;; As small as the field, even if that is less than a few lines.
       (let ((frame-resize-pixelwise t)
             (window-min-height 1)
-            (parent (window-frame (get-buffer-window gecko-host--buffer t))))
+            (parent (window-frame (gecko-host--window))))
         (unless (frame-live-p gecko-host--field-frame)
           (setq gecko-host--field-frame
                 (make-frame
@@ -505,6 +513,9 @@ key by key."
             (set-window-dedicated-p window t)
             (set-window-parameter window 'mode-line-format 'none)
             (set-window-parameter window 'header-line-format 'none)))
+        ;; The keyboard reaches it through the frame that has the session.
+        (unless (eq (frame-parent gecko-host--field-frame) parent)
+          (set-frame-parameter gecko-host--field-frame 'parent-frame parent))
         ;; It has the field's colors, as the page would draw it.
         (unless (equal (frame-parameter gecko-host--field-frame
                                         'gecko-host-look)
@@ -559,7 +570,7 @@ typing in the field and the frame shows."
     (let ((parent (frame-parent gecko-host--field-frame)))
       (x-focus-frame parent t)
       (select-frame parent)
-      (when-let* ((window (get-buffer-window gecko-host--buffer parent)))
+      (when-let* ((window (gecko-host--window)))
         (select-window window)))))
 
 (defun gecko-host--hide-field-frame ()
@@ -838,7 +849,7 @@ direct input to give it the keyboard"))))
     (`(xwidget-event press ,(pred (eql gecko-host--view)))
      ;; A click in the field gives it back, as its focus event says.
      (gecko-host--leave-field-frame)
-     (when-let* ((window (get-buffer-window gecko-host--buffer t)))
+     (when-let* ((window (gecko-host--window)))
        (select-window window)))
     (`(xwidget-event focus ,(pred (eql gecko-host--view)) ,editable ,change
                      ,user)

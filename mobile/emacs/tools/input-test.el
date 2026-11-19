@@ -289,7 +289,35 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--click 260 40)
      (((input-test--page "locked") . t) (gecko-host--direct . auto)))
     ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
-     ((gecko-host--direct . nil)))))
+     ((gecko-host--direct . nil)))
+    ;; In two windows, the page is live in the one used last, and the
+    ;; other goes on showing it as it was there.
+    ((progn (split-window-right) (other-window 1))
+     (((eq (gecko-host--window) (selected-window)) . t)
+      ((= (car gecko-host--size) (window-body-width nil t)) . t)))
+    ((input-test--screenshot "two-windows")
+     ())
+    ((select-window (window-in-direction 'left))
+     (((eq (gecko-host--window) (selected-window)) . t)
+      ((= (car gecko-host--size) (window-body-width nil t)) . t)))
+    ((input-test--screenshot "back")
+     ())
+    ;; In a frame of its own too, and the copy of the field takes the keys
+    ;; of that frame.
+    ((progn (delete-other-windows)
+            (setopt gecko-host-field-in-page t)
+            (select-frame-set-input-focus (make-frame)))
+     (((eq (window-frame (gecko-host--window)) (selected-frame)) . t)))
+    ((with-current-buffer gecko-host--buffer (gecko-host-insert))
+     (((eq (frame-parent gecko-host--field-frame)
+           (window-frame (gecko-host--window)))
+       . t)
+      ((eq (selected-frame) gecko-host--field-frame) . t)))
+    ((input-test--wlrctl 'keyboard 'type "w")
+     (((length (input-test--page "text")) . 8)
+      ((equal (input-test--field) (input-test--page "text")) . t)))
+    ((input-test--screenshot "other-frame")
+     ())))
 
 (defun input-test--step (steps expects)
   "Check EXPECTS of the step before, then do the first of STEPS."
