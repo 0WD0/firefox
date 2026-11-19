@@ -11,12 +11,14 @@
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}   cb asks for a reply
  *   {t:"reply", cb, ok, data}                       answers a host event
  *   {t:"opened", id, view}                          the session's window exists
+ *   {t:"cursor", id, cursor}                        CSS name of the pointer shape
  * Host to Gecko:
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}
  *   {t:"reply", cb, ok, data}
  *   {t:"open", id, width, height, initData, private?}
  *   {t:"resize", id, width, height}
  *   {t:"close", id}
+ *   {t:"mouse"|"wheel"|"key"|"text", id, ...}       see EmacsHostInput.sys.mjs
  *
  * "open" makes a session window of the given size in CSS pixels, and "resize"
  * changes it; the frames that follow have the new size.  The view in
@@ -30,6 +32,7 @@
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   NetUtil: "resource://gre/modules/NetUtil.sys.mjs",
+  SessionInput: "resource://gre/modules/EmacsHostInput.sys.mjs",
 });
 
 const VIEW_URL = "chrome://geckoview/content/geckoview.xhtml";
@@ -48,6 +51,9 @@ export class EmacsHostChannel {
   #lastCallback = 0;
   #views = new Map();
   #windows = new Map();
+  #inputs = new Map();
+  // Session ids by the view numbers of their windows.
+  #sessions = new Map();
   // Host events for a session whose window has not loaded yet, by view name.
   // GeckoView's modules only start listening once the window has loaded.
   #held = new Map();
@@ -55,7 +61,13 @@ export class EmacsHostChannel {
   // listens for is reported back instead of echoed to the host.
   #injecting = false;
 
-  observe() {
+  observe(subject, topic, data) {
+    if (topic == "host-view-cursor") {
+      const [view, cursor] = data.split(" ");
+      this.#send({ t: "cursor", id: this.#sessions.get(Number(view)), cursor });
+      return;
+    }
+    Services.obs.addObserver(this, "host-view-cursor");
     const path = Services.env.get("EMACS_GECKO_SOCKET");
     if (!path) {
       dump("EmacsHostChannel: EMACS_GECKO_SOCKET is not set\n");
@@ -188,14 +200,18 @@ export class EmacsHostChannel {
           view
         );
         this.#windows.set(name, window);
-        this.#send({
-          t: "opened",
-          id: message.id,
-          view: Services.geckoviewBridge.viewOf(window),
-        });
+        const number = Services.geckoviewBridge.viewOf(window);
+        this.#sessions.set(number, message.id);
+        this.#send({ t: "opened", id: message.id, view: number });
         window.addEventListener(
           "load",
           () => {
+            this.#inputs.set(
+              name,
+              new lazy.SessionInput(window, (cb, handled) =>
+                this.#send({ t: "reply", cb, ok: true, data: { handled } })
+              )
+            );
             const held = this.#held.get(name);
             this.#held.delete(name);
             held.forEach(event => this.#toGecko(event));
@@ -209,10 +225,17 @@ export class EmacsHostChannel {
           .get(`view:${message.id}`)
           .resizeTo(message.width, message.height);
         break;
+      case "mouse":
+      case "wheel":
+      case "key":
+      case "text":
+        this.#inputs.get(`view:${message.id}`).handle(message);
+        break;
       case "close": {
         const name = `view:${message.id}`;
         this.#windows.get(name).close();
         this.#windows.delete(name);
+        this.#inputs.delete(name);
         this.#views.delete(name);
         this.#held.delete(name);
         break;
