@@ -65,21 +65,27 @@
 
 ;;;; The view
 
-(defun gecko-host--rectangle ()
-  "Return (WINDOW LEFT TOP WIDTH HEIGHT) of the session's window, or nil."
+(defun gecko-host--window-size ()
+  "Return (WINDOW WIDTH . HEIGHT) of the session's window, or nil."
   (when-let* ((window (get-buffer-window gecko-host--buffer t)))
-    (pcase-let ((`(,left ,top ,right ,bottom) (window-body-pixel-edges window)))
-      (list window left top (- right left) (- bottom top)))))
+    (cons window (cons (window-body-width window t)
+                       (window-body-height window t)))))
 
 (defun gecko-host--place (&rest _)
-  "Keep the view over the session's window and the session in its state."
+  "Keep the view as large as the session's window, and the session too."
   (when gecko-host--view
-    (pcase (gecko-host--rectangle)
-      (`(,window ,left ,top ,width ,height)
-       (wayland-view-show gecko-host--view (window-frame window)
-                          left top width height)
-       (unless (equal gecko-host--size (cons width height))
-         (setq gecko-host--size (cons width height))
+    (pcase (gecko-host--window-size)
+      (`(,window . ,(and size `(,width . ,height)))
+       (unless (equal gecko-host--size size)
+         (setq gecko-host--size size)
+         ;; The view is the buffer's one character; redisplay puts it
+         ;; where that is.
+         (with-current-buffer gecko-host--buffer
+           (with-silent-modifications
+             (put-text-property
+              (point-min) (point-max) 'display
+              `(xwidget :view ,gecko-host--view
+                        :width ,width :height ,height))))
          (gecko-host--send `((t . "resize") (id . "s1")
                              (width . ,width) (height . ,height))))
        (let ((focused (eq window (selected-window))))
@@ -87,8 +93,7 @@
            (setq gecko-host--focused focused)
            (gecko-host--send
             `((t . "event") (d . "view:s1") (e . "GeckoView:SetFocused")
-              (data . ((focused . ,(or focused :false)))))))))
-      (_ (wayland-view-hide gecko-host--view)))))
+              (data . ((focused . ,(or focused :false))))))))))))
 
 (defconst gecko-host-pointers
   '(("default" . arrow) ("pointer" . hand) ("text" . text)
@@ -119,7 +124,9 @@
   (and (windowp (posn-window position))
        (eq (window-buffer (posn-window position)) gecko-host--buffer)
        (not (posn-area position))
-       (posn-x-y position)))
+       (posn-point position)
+       ;; The view is one glyph; these are relative to its corner.
+       (posn-object-x-y position)))
 
 (defvar gecko-host--buttons 0 "The DOM mask of the mouse buttons held down.")
 
@@ -284,10 +291,9 @@
 
 (define-derived-mode gecko-host-mode fundamental-mode "Gecko"
   "Major mode of the buffer whose window shows a Gecko session."
-  ;; One stretch of space fills the window: it carries the pointer shape
-  ;; the page asks for, and leaves Emacs nothing to draw under the view.
-  (insert (propertize " " 'display '(space :width (100000) :height (100000))
-                      'pointer 'arrow))
+  ;; The buffer's one character becomes the view once the session is
+  ;; open.  It also carries the pointer shape the page asks for.
+  (insert (propertize " " 'pointer 'arrow))
   (set-buffer-modified-p nil)
   (setq buffer-read-only t
         cursor-type nil
@@ -298,7 +304,8 @@
 (defun gecko-host--receive (message)
   (pcase (gethash "t" message)
     ("opened"
-     (setq gecko-host--view (gethash "view" message))
+     (setq gecko-host--view (gethash "view" message)
+           gecko-host--size nil)
      (gecko-host--place))
     ("reply"
      (let* ((number (gethash "cb" message))
@@ -321,8 +328,7 @@
       (gecko-host--receive (json-parse-string line)))))
 
 (defun gecko-host--connected (url)
-  (pcase-let ((`(,_window ,_left ,_top ,width ,height) (gecko-host--rectangle)))
-    (setq gecko-host--size (cons width height))
+  (pcase-let ((`(,_window ,width . ,height) (gecko-host--window-size)))
     (gecko-host--send `((t . "open") (id . "s1")
                         (width . ,width) (height . ,height)
                         (initData . ((settings . ,gecko-host-settings)
