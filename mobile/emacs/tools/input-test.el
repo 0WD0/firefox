@@ -7,29 +7,37 @@
 ;;; Commentary:
 
 ;; Load this in an Emacs that runs `gecko-host-demo' on input-test.html.
-;; It moves and clicks the compositor's pointer with wlrctl, feeds Emacs
-;; the events a keyboard would produce, one step every half second, and
-;; writes what the page and Emacs made of each step to the file
-;; `input-test-out'.  Run it in a compositor of its own, as check.py does:
-;; the pointer it moves is that compositor's.
+;; It moves and clicks the compositor's pointer and types on its virtual
+;; keyboard with wlrctl, feeds Emacs the events a keyboard would produce,
+;; one step every half second, and writes what the page and Emacs made of
+;; each step to the file `input-test-out'.  Run it in a compositor of its
+;; own, as check.py does: the pointer and the keyboard it uses are that
+;; compositor's.
 ;;
-;;     frames/check.py OUT emacs EMACS file://.../input-test.html 30 \
+;;     HOST_LOAD_PATH=EVIL frames/check.py OUT emacs EMACS \
+;;       file://.../input-test.html 80 \
 ;;       '(progn (setq input-test-out "OUT/input") (load ".../input-test.el"))'
+;;
+;; The virtual keyboard brings a keymap of its own, which stays Emacs's
+;; once it typed; the steps that use it come last.
 
 ;;; Code:
 
 (defvar input-test-out nil "The file the results go to.")
 (defvar input-test--ran nil "Emacs commands the test's keys ran, latest first.")
 (defvar input-test--results nil)
+(defvar input-test--ups 0 "The page's count of key releases at some step.")
+(defvar input-test--line 1 "How far the page scrolls for a line.")
 
-(global-set-key [f9] (lambda () (interactive) (push 'f9 input-test--ran)))
-(global-set-key [f8 ?a] (lambda () (interactive) (push 'f8-a input-test--ran)))
+(global-set-key (kbd "C-c t") (lambda () (interactive) (push 'c-c-t input-test--ran)))
+;; The user's choice of key, for the test.
+(define-key gecko-host-direct-map (kbd "C-M-q") #'gecko-host-leave-direct)
 
 (defun input-test--feed (&rest events)
   (setq unread-command-events (append unread-command-events events)))
 
-(defun input-test--pointer (&rest arguments)
-  (apply #'call-process "wlrctl" nil nil nil "pointer"
+(defun input-test--wlrctl (&rest arguments)
+  (apply #'call-process "wlrctl" nil nil nil
          (mapcar (lambda (argument) (format "%s" argument)) arguments)))
 
 (defun input-test--move (x y)
@@ -38,12 +46,12 @@ The Emacs frame is taken to be in the corner of the output."
   (pcase-let ((`(,left ,top . ,_)
                (window-body-pixel-edges
                 (get-buffer-window gecko-host--buffer))))
-    (input-test--pointer 'move -10000 -10000)
-    (input-test--pointer 'move (+ left x) (+ top y))))
+    (input-test--wlrctl 'pointer 'move -10000 -10000)
+    (input-test--wlrctl 'pointer 'move (+ left x) (+ top y))))
 
 (defun input-test--click (x y)
   (input-test--move x y)
-  (input-test--pointer 'click))
+  (input-test--wlrctl 'pointer 'click))
 
 (defun input-test--page (name)
   "Return the page's state NAME, which it shows in its title."
@@ -51,53 +59,105 @@ The Emacs frame is taken to be in the corner of the output."
     (gethash name (json-parse-string
                    (substring title (length "*gecko: ") -1)))))
 
+(defun input-test--state ()
+  (buffer-local-value 'evil-state gecko-host--buffer))
+
 (defconst input-test-steps
   ;; (DOES EXPECTS): forms to evaluate, and an alist of forms and the
   ;; values they should have half a second later.
   '(((progn (split-window-below)
             (select-window (next-window))
             (switch-to-buffer "*scratch*"))
-     (((eq (window-buffer) gecko-host--buffer) . nil)))
-    ;; A press in the view selects its window; the click is the page's.
-    ((input-test--click 100 40)
-     (((eq (window-buffer) gecko-host--buffer) . t)
-      ((input-test--page "clicks") . 1)
-      ((input-test--page "over") . "button")))
-    ((progn (input-test--pointer 'click) (input-test--pointer 'click))
-     (((input-test--page "clicks") . 3) ((input-test--page "doubles") . 1)))
-    ;; The click travels through the compositor; give it its own step
-    ;; before typing into the field it focuses.
+     (((eq (window-buffer) gecko-host--buffer) . nil)
+      ;; The page's script put the focus in its field; that is no reason
+      ;; to type there.
+      ((input-test--page "focus") . "field")
+      ((input-test--state) . normal)))
+    ;; A press in the view selects its window, and a click in the field
+    ;; the script focused is the user's choice of it.
     ((input-test--click 100 95)
-     nil)
+     (((eq (window-buffer) gecko-host--buffer) . t)
+      ((input-test--state) . insert)))
+    ((input-test--feed 'escape)
+     (((input-test--state) . normal)))
+    ;; The click is the page's; leaving the field changes nothing.
+    ((input-test--click 100 40)
+     (((input-test--page "clicks") . 1)
+      ((input-test--page "over") . "button")
+      ((input-test--state) . normal)))
+    ((progn (input-test--wlrctl 'pointer 'click)
+            (input-test--wlrctl 'pointer 'click))
+     (((input-test--page "clicks") . 3) ((input-test--page "doubles") . 1)))
+    ;; The user's click in the field enters insert state.
+    ((input-test--click 100 95)
+     (((input-test--page "focus") . "field")
+      ((input-test--state) . insert)))
     ((input-test--feed ?h ?i ?A ?!)
      (((input-test--page "text") . "hiA!")))
-    ;; A key the page consumes.
+    ;; The page sees every key, and may keep one to itself.
     ((input-test--feed ?j)
      (((input-test--page "taken") . "j") ((input-test--page "text") . "hiA!")))
-    ;; A key the page leaves alone runs its Emacs binding.
-    ((input-test--feed 'f9)
-     ((input-test--ran . (f9))))
-    ;; So does a key sequence, whose second key must not reach the field.
-    ((input-test--feed 'f8 ?a)
-     ((input-test--ran . (f8-a f9)) ((input-test--page "text") . "hiA!")))
+    ;; A prefix that stays with Emacs.
+    ((input-test--feed ?\C-c ?t)
+     ((input-test--ran . (c-c-t)) ((input-test--page "text") . "hiA!")))
     ((input-test--feed 'backspace)
      (((input-test--page "text") . "hiA")))
-    ;; Control-A selects the field's text.
+    ;; Evil's C-a means nothing to a field; the page's Control-A selects.
     ((input-test--feed ?\C-a ?x)
      (((input-test--page "text") . "x")))
+    ;; Evil's C-w deletes a word of the field.
+    ((input-test--feed ?\s ?y ?z ?\C-w)
+     (((input-test--page "text") . "x ")))
     ((input-test--feed ?中)
-     (((input-test--page "text") . "x中")))
-    ((progn (input-test--move 300 200) (input-test--pointer 'scroll 100 0))
+     (((input-test--page "text") . "x 中")))
+    ((input-test--feed 'escape)
+     (((input-test--state) . normal) ((input-test--page "escapes") . 0)))
+    ;; In normal state Evil's motions scroll the page, which gets no keys.
+    ((input-test--feed ?j)
+     (((> (setq input-test--line (input-test--page "scroll")) 0) . t)
+      ((input-test--page "taken") . "j")))
+    ((input-test--feed ?j ?j)
+     (((/ (input-test--page "scroll") input-test--line) . 3)))
+    ((input-test--feed 'escape)
+     (((input-test--page "escapes") . 1)))
+    ((input-test--feed ?G)
+     (((> (input-test--page "scroll") 1000) . t)))
+    ((input-test--feed ?g ?g)
+     (((input-test--page "scroll") . 0)))
+    ((progn (input-test--move 300 200)
+            (input-test--wlrctl 'pointer 'scroll 100 0))
      (((input-test--page "scroll") . 100)))
-    ((input-test--pointer 'scroll -100 0)
+    ((input-test--wlrctl 'pointer 'scroll -100 0)
      (((input-test--page "scroll") . 0)))
     ;; Off the view, onto the mode line below it.
     ((input-test--move 100 (window-body-height
                             (get-buffer-window gecko-host--buffer) t))
      (((input-test--page "over") . "out")))
-    ;; Left over the link, so that a screenshot shows the pointer's shape.
     ((input-test--move 40 140)
-     (((input-test--page "over") . "link")))))
+     (((input-test--page "over") . "link")))
+    ;; Back into the field, typed on the keyboard.
+    ((input-test--feed ?i)
+     (((input-test--state) . insert)))
+    ((input-test--wlrctl 'keyboard 'type "ok")
+     (((input-test--page "text") . "x 中ok")))
+    ((input-test--feed 'escape)
+     (((input-test--state) . normal)))
+    ;; The whole keyboard: normal state's keys reach the page as they are,
+    ;; releases too, and none reach Emacs.
+    ((progn (gecko-host-direct)
+            (setq input-test--ups (input-test--page "ups")))
+     ((gecko-host--direct . t)))
+    ((input-test--wlrctl 'keyboard 'type "zz")
+     (((input-test--page "text") . "x 中okzz")
+      ((- (input-test--page "ups") input-test--ups) . 2)
+      ((input-test--state) . normal)))
+    ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
+     ((gecko-host--direct . nil) ((input-test--page "text") . "x 中okzz")))
+    ;; A page that takes the pointer gets the keyboard too.
+    ((input-test--click 260 40)
+     (((input-test--page "locked") . t) (gecko-host--direct . auto)))
+    ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
+     ((gecko-host--direct . nil)))))
 
 (defun input-test--step (steps expects)
   "Check EXPECTS of the step before, then do the first of STEPS."
@@ -110,7 +170,10 @@ The Emacs frame is taken to be in the corner of the output."
             input-test--results)))
   (write-region (concat (string-join (reverse input-test--results) "\n") "\n")
                 nil input-test-out)
-  (when steps
+  (if (not steps)
+      (dolist (buffer '("*Messages*" "*gecko-output*"))
+        (with-current-buffer buffer
+          (write-region nil nil (concat input-test-out "-" (string-trim buffer "\\*" "\\*")))))
     (eval (caar steps) t)
     (run-with-timer 0.5 nil #'input-test--step (cdr steps) (cadar steps))))
 
