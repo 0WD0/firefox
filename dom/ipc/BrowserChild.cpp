@@ -23,6 +23,7 @@
 #include "mozilla/EventForwards.h"
 #include "mozilla/EventListenerManager.h"
 #include "mozilla/HoldDropJSObjects.h"
+#include "mozilla/IMEContentObserver.h"
 #include "mozilla/IMEStateManager.h"
 #include "mozilla/LookAndFeel.h"
 #include "mozilla/MediaFeatureChange.h"
@@ -2629,11 +2630,23 @@ mozilla::ipc::IPCResult BrowserChild::RecvNormalPriorityCompositionEvent(
   return RecvCompositionEvent(aEvent);
 }
 
+// What an editing event from the parent did is reported before the event is
+// acknowledged, so that once the parent hears of the acknowledgement, it
+// knows all that the event did.  An input method there that keeps a copy
+// of the focused field, as the Emacs host does, relies on that.
+static void ReportIMEChanges() {
+  if (RefPtr<IMEContentObserver> observer =
+          IMEStateManager::GetActiveContentObserver()) {
+    observer->TryToFlushPendingNotifications(false);
+  }
+}
+
 mozilla::ipc::IPCResult BrowserChild::RecvSelectionEvent(
     const WidgetSelectionEvent& aEvent) {
   WidgetSelectionEvent localEvent(aEvent);
   localEvent.mWidget = mPuppetWidget;
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(aEvent.mMessage, 0u);
   return IPC_OK();
 }
@@ -2648,6 +2661,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvSimpleContentCommandEvent(
   WidgetContentCommandEvent localEvent(true, aMessage, mPuppetWidget);
   localEvent.MarkAsComingFromAnotherProcess();
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(aMessage, 0u);
   return IPC_OK();
 }
@@ -2666,6 +2680,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvInsertText(
   localEvent.mString = Some(nsString(aStringToInsert));
   localEvent.MarkAsComingFromAnotherProcess();
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(eContentCommandInsertText, 0u);
   return IPC_OK();
 }
@@ -2687,6 +2702,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvReplaceText(
   localEvent.mSelection.mPreventSetSelection = aPreventSetSelection;
   localEvent.MarkAsComingFromAnotherProcess();
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(eContentCommandReplaceText, 0u);
   return IPC_OK();
 }
