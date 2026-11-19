@@ -44,7 +44,8 @@
 ;; methods and every editing command work on it, and the field follows.
 ;; A child frame shows the buffer in the field's place, inside the page,
 ;; where Gecko draws the frame's picture instead of the field's text (for
-;; inputs and text areas); typing in the field types there.  The keys in
+;; inputs and text areas); typing in the field types there, and the
+;; pointer over the field is the frame's.  The keys in
 ;; `gecko-host-field-page-keys' still go to the page in insert state, for
 ;; it to act on.  `gecko-host-leave-field' takes the focus off the field,
 ;; and `gecko-host-edit-field' shows the buffer in a window instead.
@@ -349,7 +350,11 @@ before loading this file."
   "Whether the copy of the page's field shows in the field's place.
 When nil, the page draws the field, and typing there goes to the page
 key by key."
-  :type 'boolean)
+  :type 'boolean
+  :set (lambda (symbol value)
+         (set-default-toplevel-value symbol value)
+         (when (bound-and-true-p gecko-host--box)
+           (gecko-host--show-field-frame))))
 
 (defvar-local gecko-host--generation nil
   "The generation of the field the buffer is a copy of; nil if it has gone.")
@@ -506,6 +511,18 @@ typing in the field and the frame shows."
     (select-frame gecko-host--field-frame)
     (with-current-buffer gecko-host--field-buffer
       (evil-insert-state))))
+
+(defun gecko-host--field-selected (frame)
+  "Type in the field once its frame has the keyboard, as after a click there."
+  (when (and (eq frame gecko-host--field-frame)
+             (eq (selected-frame) frame)
+             (not (eq (old-selected-frame) frame)))
+    (setq gecko-host--field-insert t)
+    (with-current-buffer gecko-host--field-buffer
+      (unless (evil-insert-state-p)
+        (evil-insert-state)))))
+
+(add-hook 'window-selection-change-functions #'gecko-host--field-selected)
 
 (defun gecko-host--leave-field-frame ()
   "Give the keyboard back to the page's window."

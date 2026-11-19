@@ -28,11 +28,12 @@
 (defvar input-test--results nil)
 (defvar input-test--ups 0 "The page's count of key releases at some step.")
 (defvar input-test--line 1 "How far the page scrolls for a line.")
+(defvar input-test--downs 0 "The page's count of button presses at some step.")
 
 (global-set-key (kbd "C-c t") (lambda () (interactive) (push 'c-c-t input-test--ran)))
 ;; The page draws its field, and gets its keys, until the steps that show
 ;; the field's copy in its place.
-(setq gecko-host-field-in-page nil)
+(setopt gecko-host-field-in-page nil)
 ;; The user's choice of key, for the test.
 (define-key gecko-host-direct-map (kbd "C-M-q") #'gecko-host-leave-direct)
 ;; Labels a, b, c, d for the button, the lock, the field and the link.
@@ -215,7 +216,7 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "focus") . "field") ((input-test--field) . "x 中")))
     ;; The copy takes the field's place in the page, and typing in the
     ;; field types there.
-    ((progn (setq gecko-host-field-in-page t)
+    ((progn (setopt gecko-host-field-in-page t)
             (input-test--click 100 95))
      (((input-test--frame) . (300 . 30))
       ((eq (selected-frame) gecko-host--field-frame) . t)
@@ -228,12 +229,28 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--feed 'escape ?x)
      (((input-test--page "text") . "x 中k")
       ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . normal)))
+    ;; The pointer over the field is the copy's: a click past the text puts
+    ;; point at its end, and the page does not see it.
+    ((progn (input-test--in-field (goto-char (point-min)))
+            (setq input-test--downs (input-test--page "downs"))
+            (input-test--click 200 95))
+     (((with-current-buffer (gecko-host--field-buffer) (point)) . 4)
+      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . normal)
+      ((- (input-test--page "downs") input-test--downs) . 0)))
+    ((input-test--feed ?i ?Q 'escape)
+     (((input-test--page "text") . "x 中Qk")))
+    ;; A click in the field from the page types there.
+    ((progn (gecko-host--leave-field-frame)
+            (input-test--click 200 95))
+     (((eq (selected-frame) gecko-host--field-frame) . t)
+      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . insert)
+      ((- (input-test--page "downs") input-test--downs) . 0)))
     ((gecko-host-leave-field)
      (((input-test--page "focus") . "") ((input-test--frame) . nil)
       ((eq (window-buffer) gecko-host--buffer) . t)
       ((input-test--state) . normal)))
     ;; The rest types to the page again.
-    ((progn (setq gecko-host-field-in-page nil)
+    ((progn (setopt gecko-host-field-in-page nil)
             (input-test--feed ?i))
      (((input-test--page "focus") . "field") ((input-test--state) . insert)))
     ((input-test--in-field (erase-buffer) (insert "x 中"))

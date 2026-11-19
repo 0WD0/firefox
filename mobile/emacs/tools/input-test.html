@@ -23,6 +23,7 @@
   const state = {
     clicks: 0, doubles: 0, text: "", taken: "", scroll: 0, over: "",
     focus: "", escapes: 0, ups: 0, locked: false, selection: "", hash: "",
+    downs: 0,
   };
   const show = () => (document.title = JSON.stringify(state));
   const button = document.getElementById("button");
@@ -32,6 +33,7 @@
   }
   document.documentElement.onmouseleave = () => ((state.over = "out"), show());
   button.onclick = () => (state.clicks++, show());
+  addEventListener("mousedown", () => (state.downs++, show()));
   button.ondblclick = () => (state.doubles++, show());
   field.oninput = () => {
     // The page has its own say: "!!" shouts what came before.
