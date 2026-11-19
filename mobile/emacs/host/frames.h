@@ -52,6 +52,8 @@ enum {
   /* Gecko to host.  */
   EMACS_FIELD_PICTURE_RELEASE = 18,
   EMACS_FIELD_BOX = 19,
+  /* Host to Gecko.  */
+  EMACS_TOUCH = 20,
 };
 
 #define EMACS_FRAME_MAX_PLANES 4
@@ -135,6 +137,23 @@ struct emacs_pointer_axis {
 struct emacs_pointer_leave {
   uint32_t type;
   uint32_t view;
+};
+
+/* A finger touched VIEW at X, Y, in pixels of the view's latest frame, moved
+   there, or left it, or the compositor took its touch back.  ID tells apart
+   the fingers on the view at the same time.  */
+enum {
+  EMACS_TOUCH_DOWN = 0,
+  EMACS_TOUCH_MOTION = 1,
+  EMACS_TOUCH_UP = 2,
+  EMACS_TOUCH_CANCEL = 3,
+};
+struct emacs_touch {
+  uint32_t type;
+  uint32_t view;
+  int32_t id;
+  uint32_t phase;
+  float x, y;
 };
 
 /* The pointer over VIEW should have the shape with this CSS cursor name.  */

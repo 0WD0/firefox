@@ -187,6 +187,23 @@ void HostPointer::Handle(const PointerPacket& aPacket) {
   }
 }
 
+// A finger on a view: the widget takes it as its native touch, through APZ,
+// which pans and zooms the page and makes clicks of taps.
+static void HostTouch(const emacs_touch& aTouch) {
+  RefPtr<HeadlessWidget> widget = HeadlessWidget::FromHostView(aTouch.view);
+  if (!widget) {
+    return;
+  }
+  const LayoutDeviceIntPoint point(NSToIntRound(aTouch.x),
+                                   NSToIntRound(aTouch.y));
+  widget->SynthesizeNativeTouchPoint(
+      uint32_t(aTouch.id),
+      aTouch.phase == EMACS_TOUCH_UP       ? TOUCH_REMOVE
+      : aTouch.phase == EMACS_TOUCH_CANCEL ? TOUCH_CANCEL
+                                           : TOUCH_CONTACT,
+      point + widget->WidgetToScreenOffset(), 1.0, 90, nullptr);
+}
+
 static Modifiers ToModifiers(uint32_t aHost) {
   return (aHost & EMACS_SHIFT ? MODIFIER_SHIFT : 0) |
          (aHost & EMACS_CONTROL ? MODIFIER_CONTROL : 0) |
@@ -538,6 +555,7 @@ void FrameChannel::Read() {
     emacs_frame_release release;
     emacs_frame_done done;
     PointerPacket pointer;
+    emacs_touch touch;
     emacs_key key;
     emacs_text text;
     emacs_field_edit edit;
@@ -586,6 +604,10 @@ void FrameChannel::Read() {
         NS_DispatchToMainThread(NS_NewRunnableFunction(
             "HostPointer::Handle",
             [pointer = packet.pointer] { HostPointer::Handle(pointer); }));
+        break;
+      case EMACS_TOUCH:
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "HostTouch", [touch = packet.touch] { HostTouch(touch); }));
         break;
       case EMACS_KEY:
         NS_DispatchToMainThread(NS_NewRunnableFunction(
