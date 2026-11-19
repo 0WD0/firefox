@@ -8,7 +8,10 @@
 
 ;; The counterpart of host.py for an Emacs whose Wayland backend can show
 ;; views: start Gecko, open one session, and show its picture over the
-;; window of the buffer *gecko*.
+;; window of the buffer *gecko*.  `gecko-host-browse' shows a URL there,
+;; starting `gecko-host-program' with the browser profile in
+;; `gecko-host-profile-directory' the first time; killing the buffer stops
+;; Gecko.  Tests start a throwaway session:
 ;;
 ;;     emacs -Q -L EVIL -l host.el \
 ;;       --eval '(gecko-host-demo "OBJDIR/dist/bin/BINARY" "https://example.org")'
@@ -68,6 +71,16 @@
   "Stand-in host for Gecko sessions."
   :group 'applications)
 
+(defcustom gecko-host-program
+  (expand-file-name "../../../obj-emacs/dist/bin/gecko-emacs"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The Gecko that `gecko-host-browse' starts: by default, this checkout's."
+  :type 'file)
+
+(defcustom gecko-host-profile-directory (locate-user-emacs-file "gecko/")
+  "Where Gecko keeps the browser profile: history, cookies, logins."
+  :type 'directory)
+
 (defconst gecko-host-settings
   '((sessionContextId . :null) (unsafeSessionContextId . :null)
     (userAgentOverride . :null) (userAgentMode . 0) (allowJavascript . t)
@@ -90,6 +103,8 @@
 (defvar gecko-host--callbacks (make-hash-table)
   "Functions that wait for Gecko's reply, by callback number.")
 (defvar gecko-host--last-callback 0)
+(defvar gecko-host--processes nil "Gecko and the server it connects to.")
+(defvar gecko-host--sockets nil "The directory of the session's sockets.")
 
 (defun gecko-host--send (message)
   (process-send-string gecko-host--connection
@@ -837,6 +852,7 @@ direct input to give it the keyboard"))))
   (setq emulation-mode-map-alists
         (cons 'gecko-host--direct-maps
               (delq 'gecko-host--direct-maps emulation-mode-map-alists)))
+  (add-hook 'kill-buffer-hook #'gecko-host--quit nil t)
   (add-hook 'evil-insert-state-entry-hook #'gecko-host--forward nil t)
   (add-hook 'evil-insert-state-exit-hook #'gecko-host--stop-forwarding nil t)
   (add-hook 'evil-visual-state-entry-hook #'gecko-host--select nil t)
@@ -889,30 +905,71 @@ direct input to give it the keyboard"))))
                                      (modules . ,gecko-host-modules)))))
     (gecko-host--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0)))))
 
-(defun gecko-host-demo (binary url)
-  "Start the Gecko BINARY and show URL in the selected window."
+(defun gecko-host-demo (binary url &optional profile)
+  "Start the Gecko BINARY and show URL in the selected window.
+Gecko keeps its browser profile in PROFILE, by default a throwaway one."
   (let* ((directory (make-temp-file "gecko-host-" t))
          (control (expand-file-name "host.sock" directory))
          (frames (expand-file-name "frames.sock" directory))
-         (profile (expand-file-name "profile" directory)))
-    (make-directory profile)
-    (setq gecko-host--buffer (get-buffer-create "*gecko*"))
+         (profile (or profile (expand-file-name "profile" directory))))
+    (make-directory profile t)
+    (setq gecko-host--sockets directory
+          gecko-host--buffer (get-buffer-create "*gecko*"))
     (pop-to-buffer-same-window gecko-host--buffer)
     (gecko-host-mode)
     (wayland-view-listen frames)
-    (make-network-process
-     :name "gecko-host" :family 'local :service control :server t
-     :coding 'utf-8 :noquery t :filter #'gecko-host--filter
-     :log (lambda (_server connection _message)
-            (setq gecko-host--connection connection)
-            (gecko-host--connected url)))
+    (push (make-network-process
+           :name "gecko-host" :family 'local :service control :server t
+           :coding 'utf-8 :noquery t :filter #'gecko-host--filter
+           :log (lambda (_server connection _message)
+                  (setq gecko-host--connection connection)
+                  (gecko-host--connected url)))
+          gecko-host--processes)
     (let ((process-environment
            `(,(concat "EMACS_GECKO_SOCKET=" control)
              ,(concat "EMACS_GECKO_FRAMES=" frames)
              "MOZ_HEADLESS=1" ,@process-environment)))
-      (make-process :name "gecko" :buffer "*gecko-output*" :noquery t
-                    :command (list (expand-file-name binary)
-                                   "--profile" profile "--no-remote")))
+      (push (make-process :name "gecko" :buffer "*gecko-output*" :noquery t
+                          :command (list (expand-file-name binary)
+                                         "--profile" (expand-file-name profile)
+                                         "--no-remote")
+                          :sentinel #'gecko-host--exited)
+            gecko-host--processes))
     (add-hook 'window-state-change-functions #'gecko-host--place)))
+
+(defun gecko-host--exited (process _event)
+  "Close the session whose Gecko PROCESS ended."
+  (unless (process-live-p process)
+    (message "Gecko exited: %s" (string-trim (process-status process)))
+    (if (buffer-live-p gecko-host--buffer)
+        (kill-buffer gecko-host--buffer)
+      (gecko-host--quit))))
+
+(defun gecko-host--quit ()
+  "Stop Gecko and forget its session."
+  (remove-hook 'window-state-change-functions #'gecko-host--place)
+  (dolist (process (cons gecko-host--connection gecko-host--processes))
+    (when (process-live-p process)
+      (set-process-sentinel process #'ignore)
+      (delete-process process)))
+  (when (frame-live-p gecko-host--field-frame)
+    (delete-frame gecko-host--field-frame t))
+  (when gecko-host--sockets
+    (delete-directory gecko-host--sockets t))
+  (setq gecko-host--connection nil gecko-host--processes nil
+        gecko-host--sockets nil gecko-host--view nil gecko-host--size nil
+        gecko-host--focused nil gecko-host--field-frame nil
+        gecko-host--box nil gecko-host--url nil))
+
+;;;###autoload
+(defun gecko-host-browse (url &rest _)
+  "Show URL in the Gecko session, starting Gecko for it first if need be.
+It takes the arguments of `browse-url-browser-function'."
+  (interactive (list (read-string "URL: " (thing-at-point 'url))))
+  (if (process-live-p gecko-host--connection)
+      (progn
+        (pop-to-buffer-same-window gecko-host--buffer)
+        (gecko-host-open url))
+    (gecko-host-demo gecko-host-program url gecko-host-profile-directory)))
 
 ;;; host.el ends here
