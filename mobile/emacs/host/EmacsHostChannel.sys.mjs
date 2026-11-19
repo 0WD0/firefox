@@ -15,9 +15,11 @@
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}
  *   {t:"reply", cb, ok, data}
  *   {t:"open", id, width, height, initData, private?}
+ *   {t:"resize", id, width, height}
  *   {t:"close", id}
  *
- * "open" makes a session window of the given size in CSS pixels.  The view in
+ * "open" makes a session window of the given size in CSS pixels, and "resize"
+ * changes it; the frames that follow have the new size.  The view in
  * "opened" names the session's frames on the frame channel (frames.h); it is
  * 0 when Gecko shows the window itself.
  *
@@ -202,6 +204,11 @@ export class EmacsHostChannel {
         );
         break;
       }
+      case "resize":
+        this.#windows
+          .get(`view:${message.id}`)
+          .resizeTo(message.width, message.height);
+        break;
       case "close": {
         const name = `view:${message.id}`;
         this.#windows.get(name).close();
