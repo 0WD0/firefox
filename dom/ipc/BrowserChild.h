@@ -429,6 +429,9 @@ class BrowserChild final : public nsMessageManagerScriptExecutor,
       const nsString& aReplaceSrcString, const nsString& aStringToInsert,
       uint32_t aOffset, PreventSetSelection aPreventSetSelection);
 
+  mozilla::ipc::IPCResult RecvHostFieldPicture(
+      mozilla::ipc::BigBuffer&& aPixels, const mozilla::gfx::IntSize& aSize);
+
   mozilla::ipc::IPCResult RecvNormalPriorityReplaceText(
       const nsString& aReplaceSrcString, const nsString& aStringToInsert,
       uint32_t aOffset, PreventSetSelection aPreventSetSelection);

@@ -888,6 +888,13 @@ child:
 				    PreventSetSelection aPreventSetSelection);
 
     /**
+     * Show a picture of the focused text field that the parent's input
+     * method drew, in place of the field's own drawing: B8G8R8A8 pixels of
+     * aSize, row after row.  An empty size gives the field its own back.
+     */
+    async HostFieldPicture(BigBuffer aPixels, IntSize aSize);
+
+    /**
      * Call PasteTransferable via a controller on the content process
      * to handle the command content event, "pasteTransferable".
      */

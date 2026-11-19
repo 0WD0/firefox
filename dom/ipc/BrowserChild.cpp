@@ -24,6 +24,8 @@
 #include "mozilla/EventListenerManager.h"
 #include "mozilla/HoldDropJSObjects.h"
 #include "mozilla/IMEContentObserver.h"
+#include "mozilla/gfx/DataSurfaceHelpers.h"
+#include "nsTextControlFrame.h"
 #include "mozilla/IMEStateManager.h"
 #include "mozilla/LookAndFeel.h"
 #include "mozilla/MediaFeatureChange.h"
@@ -2704,6 +2706,19 @@ mozilla::ipc::IPCResult BrowserChild::RecvReplaceText(
   DispatchWidgetEventViaAPZ(localEvent);
   ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(eContentCommandReplaceText, 0u);
+  return IPC_OK();
+}
+
+mozilla::ipc::IPCResult BrowserChild::RecvHostFieldPicture(
+    BigBuffer&& aPixels, const IntSize& aSize) {
+  RefPtr<gfx::DataSourceSurface> picture;
+  if (!aSize.IsEmpty() &&
+      aPixels.Size() >= size_t(aSize.width) * 4 * aSize.height) {
+    picture = gfx::CreateDataSourceSurfaceFromData(
+        aSize, gfx::SurfaceFormat::B8G8R8A8, aPixels.Data(), aSize.width * 4);
+  }
+  nsTextControlFrame::SetHostPicture(IMEStateManager::GetFocusedElement(),
+                                     picture);
   return IPC_OK();
 }
 

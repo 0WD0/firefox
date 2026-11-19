@@ -14,7 +14,10 @@
 #include "mozilla/IMEStateManager.h"
 #include "mozilla/PresShell.h"
 #include "mozilla/ReflowInput.h"
+#include "mozilla/ClearOnShutdown.h"
 #include "mozilla/StaticPrefs_layout.h"
+#include "mozilla/StaticPtr.h"
+#include "mozilla/gfx/2D.h"
 #include "mozilla/TextEditor.h"
 #include "mozilla/dom/HTMLInputElement.h"
 #include "mozilla/dom/HTMLTextAreaElement.h"
@@ -77,6 +80,60 @@ nsresult nsTextControlFrame::CreateAnonymousContent(
     aElements.AppendElement(mButtonContent);
   }
   return NS_OK;
+}
+
+// The field the parent's input method draws, and its picture.
+static StaticRefPtr<Element> sHostField;
+static StaticRefPtr<gfx::SourceSurface> sHostPicture;
+
+void nsTextControlFrame::SetHostPicture(Element* aElement,
+                                        gfx::SourceSurface* aPicture) {
+  static const bool sCleared = [] {
+    ClearOnShutdown(&sHostField);
+    ClearOnShutdown(&sHostPicture);
+    return true;
+  }();
+  (void)sCleared;
+  RefPtr<Element> old = sHostField.get();
+  sHostField = aPicture ? aElement : nullptr;
+  sHostPicture = aPicture;
+  for (Element* element : {old.get(), aElement}) {
+    if (nsIFrame* frame = element ? element->GetPrimaryFrame() : nullptr) {
+      frame->InvalidateFrame();
+    }
+  }
+}
+
+static void PaintHostPicture(nsIFrame* aFrame, gfx::DrawTarget* aDrawTarget,
+                             const nsRect& aDirtyRect, nsPoint aFramePt) {
+  const IntSize size = sHostPicture->GetSize();
+  const float appUnits = aFrame->PresContext()->AppUnitsPerDevPixel();
+  const nsRect box = aFrame->GetContentRectRelativeToSelf() + aFramePt;
+  // On whole pixels, at the size the box is reported to the host with.
+  const gfx::Rect snapped = NSRectToSnappedRect(box, appUnits, *aDrawTarget);
+  aDrawTarget->DrawSurface(
+      sHostPicture,
+      gfx::Rect(snapped.TopLeft(), gfx::Size(NSToIntRound(box.width / appUnits),
+                                             NSToIntRound(box.height / appUnits))),
+      gfx::Rect(0, 0, size.width, size.height));
+}
+
+void nsTextControlFrame::BuildDisplayList(nsDisplayListBuilder* aBuilder,
+                                          const nsDisplayListSet& aLists) {
+  // Events still find the field's text, to put the caret where it is.
+  if (!sHostPicture || sHostField != GetContent() ||
+      aBuilder->IsForEventDelivery()) {
+    ScrollContainerFrame::BuildDisplayList(aBuilder, aLists);
+    return;
+  }
+  // The page's border and background around the host's picture of the
+  // text, which takes the content box.
+  DisplayBorderBackgroundOutline(aBuilder, aLists);
+  if (IsVisibleForPainting()) {
+    aLists.Content()->AppendNewToTop<nsDisplayGeneric>(
+        aBuilder, this, PaintHostPicture, "HostField",
+        DisplayItemType::TYPE_HOST_FIELD);
+  }
 }
 
 void nsTextControlFrame::DidSetComputedStyle(ComputedStyle* aOldComputedStyle) {

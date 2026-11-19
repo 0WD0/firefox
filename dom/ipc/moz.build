@@ -244,6 +244,7 @@ LOCAL_INCLUDES += [
     "/js/xpconnect/loader",
     "/js/xpconnect/src",
     "/layout/base",
+    "/layout/forms",
     "/media/webrtc",
     "/netwerk/base",
     "/netwerk/dns",
