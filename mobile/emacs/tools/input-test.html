@@ -16,10 +16,14 @@
 <a id="link" href="#there">a link</a>
 <div id="tall"></div>
 <script>
-  const state = { clicks: 0, doubles: 0, text: "", taken: "", scroll: 0 };
+  const state = { clicks: 0, doubles: 0, text: "", taken: "", scroll: 0, over: "" };
   const show = () => (document.title = JSON.stringify(state));
   const button = document.getElementById("button");
   const field = document.getElementById("field");
+  for (const id of ["button", "link"]) {
+    document.getElementById(id).onmouseenter = () => ((state.over = id), show());
+  }
+  document.documentElement.onmouseleave = () => ((state.over = "out"), show());
   button.onclick = () => (state.clicks++, show());
   button.ondblclick = () => (state.doubles++, show());
   field.oninput = () => ((state.text = field.value), show());

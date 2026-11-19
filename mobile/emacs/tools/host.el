@@ -13,10 +13,11 @@
 ;;     emacs -Q -l host.el \
 ;;       --eval '(gecko-host-demo "OBJDIR/dist/bin/BINARY" "https://example.org")'
 ;;
-;; The session follows the size of that window, and gets the mouse and
-;; the keyboard from Emacs:
+;; The session follows the size of that window.  The pointer over it is
+;; the page's without this file doing anything: Emacs passes it on by
+;; itself, and only tells us when a button goes down there, so that we
+;; select the window.  The keyboard comes from here:
 ;;
-;; - Mouse buttons, motion and the wheel over the window go to the page.
 ;; - Keys typed in the window go to the page first.  A key the page does
 ;;   not use comes back and runs its ordinary Emacs binding, and so do the
 ;;   keys typed after it until that command has run.  C-g always stays
@@ -95,89 +96,15 @@
             `((t . "event") (d . "view:s1") (e . "GeckoView:SetFocused")
               (data . ((focused . ,(or focused :false))))))))))))
 
-(defconst gecko-host-pointers
-  '(("default" . arrow) ("pointer" . hand) ("text" . text)
-    ("vertical-text" . text) ("wait" . hourglass) ("progress" . hourglass)
-    ("col-resize" . hdrag) ("ew-resize" . hdrag) ("e-resize" . hdrag)
-    ("w-resize" . hdrag) ("row-resize" . vdrag) ("ns-resize" . vdrag)
-    ("n-resize" . vdrag) ("s-resize" . vdrag))
-  "Emacs pointer shapes for CSS cursor names; the others show an arrow.")
-
-(defun gecko-host--set-pointer (cursor)
-  "Show the pointer shape for the CSS name CURSOR over the session."
-  (with-current-buffer gecko-host--buffer
-    (with-silent-modifications
-      (put-text-property
-       (point-min) (point-max) 'pointer
-       (alist-get cursor gecko-host-pointers 'arrow nil #'equal)))))
-
-;;;; The mouse
-
-(defun gecko-host--modifiers (event)
-  "Return the modifiers of the Emacs EVENT as Gecko's host counts them."
-  (let ((modifiers (event-modifiers event)))
-    (+ (if (memq 'shift modifiers) 1 0) (if (memq 'control modifiers) 2 0)
-       (if (memq 'meta modifiers) 4 0) (if (memq 'super modifiers) 8 0))))
-
-(defun gecko-host--point (position)
-  "Return (X . Y) of the mouse POSITION in the session, or nil outside it."
-  (and (windowp (posn-window position))
-       (eq (window-buffer (posn-window position)) gecko-host--buffer)
-       (not (posn-area position))
-       (posn-point position)
-       ;; The view is one glyph; these are relative to its corner.
-       (posn-object-x-y position)))
-
-(defvar gecko-host--buttons 0 "The DOM mask of the mouse buttons held down.")
-
-(defun gecko-host-mouse (event)
-  "Give the mouse button or motion EVENT to the page."
+(defun gecko-host-view-event (event)
+  "Select the session's window when a mouse button went down in its view."
   (interactive "e")
-  (let* ((modifiers (event-modifiers event))
-         (down (memq 'down modifiers))
-         (position (if down (event-start event) (event-end event)))
-         (point (gecko-host--point position))
-         (mods (gecko-host--modifiers event)))
-    (pcase (event-basic-type event)
-      ('mouse-movement
-       (when point
-         (gecko-host--input "mouse" 'type "move" 'x (car point) 'y (cdr point)
-                            'buttons gecko-host--buttons 'mods mods)))
-      ((and (or 'mouse-1 'mouse-2 'mouse-3) button)
-       ;; Emacs counts the middle button second, the DOM the right one.
-       (pcase-let ((`(,number ,mask)
-                    (alist-get button '((mouse-1 0 1) (mouse-2 1 4)
-                                        (mouse-3 2 2)))))
-         (when down
-           (select-window (posn-window position)))
-         (setq gecko-host--buttons
-               (if down
-                   (logior gecko-host--buttons mask)
-                 (logand gecko-host--buttons (lognot mask))))
-         ;; A button let go outside the session still has to come up.
-         (gecko-host--input "mouse" 'type (if down "down" "up")
-                            'x (or (car point) -1) 'y (or (cdr point) -1)
-                            'button number 'buttons gecko-host--buttons
-                            'count (cond ((memq 'triple modifiers) 3)
-                                         ((memq 'double modifiers) 2)
-                                         (t 1))
-                            'mods mods))))))
+  (pcase event
+    (`(xwidget-event press ,(pred (eql gecko-host--view)))
+     (when-let* ((window (get-buffer-window gecko-host--buffer t)))
+       (select-window window)))))
 
-(defun gecko-host-wheel (event)
-  "Give the wheel EVENT to the page."
-  (interactive "e")
-  (when-let* ((point (gecko-host--point (event-start event))))
-    ;; The deltas say how far the text moves, the opposite of what the DOM
-    ;; counts.  A wheel that turns in notches says how many lines instead.
-    (pcase-let* ((`(,_type ,_position ,_clicks ,lines (,x . ,y)) event)
-                 (amount (lambda (pixels)
-                           (cond ((not lines) (- pixels))
-                                 ((zerop pixels) 0)
-                                 (t (* 3 lines (if (< pixels 0) 1 -1)))))))
-      (gecko-host--input "wheel" 'x (car point) 'y (cdr point)
-                         'dx (funcall amount x) 'dy (funcall amount y)
-                         'unit (if lines "line" "pixel")
-                         'mods (gecko-host--modifiers event)))))
+(define-key special-event-map [xwidget-event] #'gecko-host-view-event)
 
 ;;;; The keyboard
 
@@ -190,6 +117,12 @@
     ,@(cl-loop for n from 1 to 12
                collect (cons (intern (format "f%d" n)) (format "F%d" n))))
   "DOM key values of Emacs function keys.")
+
+(defun gecko-host--modifiers (event)
+  "Return the modifiers of the Emacs EVENT as Gecko's host counts them."
+  (let ((modifiers (event-modifiers event)))
+    (+ (if (memq 'shift modifiers) 1 0) (if (memq 'control modifiers) 2 0)
+       (if (memq 'meta modifiers) 4 0) (if (memq 'super modifiers) 8 0))))
 
 (defvar-local gecko-host-forward nil
   "Non-nil in the session's buffer while its keys go to the page first.")
@@ -275,25 +208,12 @@
   (let ((map (make-sparse-keymap)))
     ;; A character the page did not want is not for the buffer either.
     (define-key map [remap self-insert-command] #'ignore)
-    (define-key map [mouse-movement] #'gecko-host-mouse)
-    (dolist (modifiers '(() (control) (shift) (meta) (control shift)))
-      (dolist (button '(mouse-1 mouse-2 mouse-3))
-        (dolist (count '(() (double) (triple)))
-          (dolist (kind '(() (down) (drag)))
-            (define-key map
-                        (vector (event-convert-list
-                                 `(,@modifiers ,@count ,@kind ,button)))
-                        #'gecko-host-mouse))))
-      (dolist (wheel '(wheel-up wheel-down wheel-left wheel-right))
-        (define-key map (vector (event-convert-list `(,@modifiers ,wheel)))
-                    #'gecko-host-wheel)))
     map))
 
 (define-derived-mode gecko-host-mode fundamental-mode "Gecko"
   "Major mode of the buffer whose window shows a Gecko session."
-  ;; The buffer's one character becomes the view once the session is
-  ;; open.  It also carries the pointer shape the page asks for.
-  (insert (propertize " " 'pointer 'arrow))
+  ;; The buffer's one character becomes the view once the session is open.
+  (insert " ")
   (set-buffer-modified-p nil)
   (setq buffer-read-only t
         cursor-type nil
@@ -312,7 +232,6 @@
             (function (gethash number gecko-host--callbacks)))
        (remhash number gecko-host--callbacks)
        (funcall function (gethash "data" message))))
-    ("cursor" (gecko-host--set-pointer (gethash "cursor" message)))
     ("event"
      (when (equal (gethash "e" message) "GeckoView:PageTitleChanged")
        (with-current-buffer gecko-host--buffer
@@ -346,8 +265,6 @@
     (setq gecko-host--buffer (get-buffer-create "*gecko*"))
     (pop-to-buffer-same-window gecko-host--buffer)
     (gecko-host-mode)
-    ;; Motion matters to a page even while no button is down.
-    (setq track-mouse t)
     (wayland-view-listen frames)
     (make-network-process
      :name "gecko-host" :family 'local :service control :server t

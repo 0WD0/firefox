@@ -11,7 +11,8 @@ viewer and runs ../host.el; it evaluates ELISP once the page had time to
 load, and the screenshot is taken after that.  GECKO_* environment variables
 reach Gecko with the prefix stripped.  Leaves niri.log, viewer.log,
 producer.log and shot-N.png in OUTDIR.  The nested niri opens a window on the
-desktop while this runs.
+desktop while this runs; the keyboard focus goes back to the window that had
+it.
 """
 import glob, json, os, shutil, subprocess, sys, time
 
@@ -24,9 +25,19 @@ GECKO = f"{HERE}/../../../../obj-emacs/dist/bin/gecko-emacs"
 
 CONFIG = """
 hotkey-overlay { skip-at-startup; }
+gestures { hot-corners { off; }; }
 prefer-no-csd
 layout { gaps 0; focus-ring { off; }; border { off; }; }
 """
+
+def host_niri(*arguments):
+    """Ask the niri this runs under, whichever of its sockets still answers."""
+    for path in glob.glob(os.path.join(os.environ["XDG_RUNTIME_DIR"], "niri.*.sock")):
+        r = subprocess.run(["niri", "msg", "-j", *arguments], capture_output=True, text=True,
+                           env=dict(os.environ, NIRI_SOCKET=path))
+        if r.returncode == 0:
+            return json.loads(r.stdout) if r.stdout.strip() else None
+    return None
 
 def wait_for(test, what, seconds=15):
     end = time.monotonic() + seconds
@@ -54,6 +65,7 @@ config = f"{out}/niri.kdl"
 open(config, "w").write(CONFIG)
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "NIRI_SOCKET")}
 procs = []
+focused = (host_niri("focused-window") or {}).get("id")
 try:
     with open(f"{out}/niri.log", "w") as log:
         procs.append(subprocess.Popen(
@@ -62,6 +74,11 @@ try:
                      WAYLAND_DISPLAY=os.path.join(real_runtime, os.environ["WAYLAND_DISPLAY"])),
             stdout=log, stderr=log))
     niri_socket = wait_for(lambda: glob.glob(f"{runtime}/niri.*.sock"), "niri socket")[0]
+    if focused is not None:
+        # The new window takes the focus, and with it what the user types.
+        wait_for(lambda: (host_niri("focused-window") or {}).get("id") != focused,
+                 "nested niri window", 3)
+        host_niri("action", "focus-window", "--id", str(focused))
     display = os.path.basename(niri_socket).split(".")[1]
     inner = dict(env, XDG_RUNTIME_DIR=runtime, WAYLAND_DISPLAY=display, NIRI_SOCKET=niri_socket)
     gecko_vars = {k[6:]: v for k, v in os.environ.items() if k.startswith("GECKO_")}
@@ -97,7 +114,7 @@ try:
         r = subprocess.run(["niri", "msg", "action", "screenshot-window", "--id", str(w["id"]),
                             "--path", shot], env=inner, capture_output=True, text=True)
         print("screenshot:", shot, r.returncode, r.stderr.strip())
-    time.sleep(1)
+    time.sleep(seconds * 0.3)
     if kind == "gecko":
         producer.wait()
 finally:
