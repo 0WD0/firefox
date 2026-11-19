@@ -21,7 +21,11 @@
 ;; The keyboard follows Evil's states:
 ;;
 ;; - Normal state browses: the page gets no keys, and Evil's motions
-;;   scroll it.  Escape goes to the page, to close what it shows.
+;;   scroll it.  Escape goes to the page, to close what it shows.  Evil's
+;;   search finds text in the page, and entering insert state goes into
+;;   the field used last, or the first one in view.
+;; - Visual state is the page's selection: Evil's motions move its caret,
+;;   from where the user clicked or found text, and yanking copies it.
 ;; - Insert state gives the page every key but those of Evil's insert
 ;;   state and the prefixes in `gecko-host-exceptions'.  Evil's insert
 ;;   commands that edit text act on the page's field instead.
@@ -33,11 +37,18 @@
 ;; state, leaving it or loading another page returns to normal state, a
 ;; fullscreen page is in insert state and a page that holds the pointer
 ;; has the whole keyboard.
+;;
+;; `gecko-host-follow-hint', `gecko-host-back', `gecko-host-forward',
+;; `gecko-host-open', `gecko-host-direct' and `gecko-host-send-next-key'
+;; have no keys; the rest of the commands of a page are Appkit actions.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'evil)
+
+(declare-function appkit-bindings-define "appkit-bindings" (keymap-symbol context &rest actions))
+(declare-function appkit-bindings-enable-evil "appkit-bindings" (keymap-symbol))
 
 (defgroup gecko-host nil
   "Stand-in host for Gecko sessions."
@@ -150,19 +161,38 @@
   (interactive (list (read-char)))
   (wayland-view-send-text gecko-host--view (evil-get-register register)))
 
+(defun gecko-host--bool (value)
+  (if value t :false))
+
+(defun gecko-host--page (op &optional fields)
+  "Carry out the operation OP in the page, with FIELDS, an alist.
+See EmacsCommandChild.sys.mjs for the operations."
+  (gecko-host--send `((t . "page") (id . "s1") (op . ,op) ,@fields)))
+
+(defun gecko-host--query (op &optional fields)
+  "Carry out the operation OP in the page and return its answer."
+  (let (answered answer)
+    (puthash (cl-incf gecko-host--last-callback)
+             (lambda (data) (setq answered t answer data))
+             gecko-host--callbacks)
+    (gecko-host--page op `((cb . ,gecko-host--last-callback) ,@fields))
+    (with-timeout (2 (error "The page did not answer %s" op))
+      (while (not answered)
+        (accept-process-output gecko-host--connection 0.05)))
+    (if (eq answer :false) nil answer)))
+
 (defun gecko-host-command (command &optional count)
   "Carry out the Gecko COMMAND, such as \"cmd_selectAll\", COUNT times.
 It acts where the page's own keys would."
-  (gecko-host--send `((t . "command") (id . "s1") (command . ,command)
-                      (count . ,(or count 1)))))
+  (gecko-host--page "command" `((command . ,command) (count . ,(or count 1)))))
 
 (defun gecko-host-scroll (unit count)
   "Scroll the page COUNT UNITs, backward when COUNT is negative.
 UNIT is `line', `character' (sideways), `half' a page, `page' or `whole'
 to an end.  What scrolls is what can scroll that way nearest the focus."
-  (gecko-host--send `((t . "scroll") (id . "s1") (unit . ,(symbol-name unit))
-                      (forward . ,(if (< count 0) :false t))
-                      (count . ,(abs count)))))
+  (gecko-host--page "scroll" `((unit . ,(symbol-name unit))
+                               (forward . ,(gecko-host--bool (> count 0)))
+                               (count . ,(abs count)))))
 
 (defun gecko-host--scrolling (unit sign)
   "Return a command that scrolls the page count UNITs, in the direction of SIGN."
@@ -186,6 +216,18 @@ to an end.  What scrolls is what can scroll that way nearest the focus."
   "<remap> <evil-scroll-page-up>" (gecko-host--scrolling 'page -1)
   "<remap> <evil-goto-first-line>" (gecko-host--scrolling 'whole -1)
   "<remap> <evil-goto-line>" (gecko-host--scrolling 'whole 1)
+  "<remap> <evil-search-forward>" #'gecko-host-find
+  "<remap> <evil-ex-search-forward>" #'gecko-host-find
+  "<remap> <evil-search-backward>" #'gecko-host-find-backward
+  "<remap> <evil-ex-search-backward>" #'gecko-host-find-backward
+  "<remap> <evil-search-next>" #'gecko-host-find-next
+  "<remap> <evil-ex-search-next>" #'gecko-host-find-next
+  "<remap> <evil-search-previous>" #'gecko-host-find-previous
+  "<remap> <evil-ex-search-previous>" #'gecko-host-find-previous
+  "<remap> <evil-insert>" #'gecko-host-insert
+  "<remap> <evil-append>" #'gecko-host-insert
+  "<remap> <evil-insert-line>" #'gecko-host-insert
+  "<remap> <evil-append-line>" #'gecko-host-insert
   ;; Evil's insert commands, on the page's field.
   "<remap> <evil-quoted-insert>" #'gecko-host-send-next-key
   "<remap> <evil-insert-digraph>" #'gecko-host-insert-digraph
@@ -275,6 +317,175 @@ It keeps it until a key bound to `gecko-host-leave-direct' in
     (setq gecko-host--direct nil)
     (force-mode-line-update t)))
 
+;;;; Browsing
+
+(defvar gecko-host--url nil "The address of the page the session shows.")
+(defvar gecko-host--search nil
+  "The last search in the page, as (TEXT . BACKWARD).")
+
+(defun gecko-host--select (&rest _)
+  "Show the page's caret while in visual state, and hide it after."
+  (gecko-host--page "select" `((on . ,(gecko-host--bool (evil-visual-state-p))))))
+
+(defun gecko-host--moving (unit sign)
+  "Return a command that moves the page's caret count UNITs, extending
+the selection, in the direction of SIGN."
+  (lambda (count)
+    (interactive "p")
+    (gecko-host--page "move" `((unit . ,unit) (forward . ,(gecko-host--bool (> sign 0)))
+                               (extend . t) (count . ,count)))))
+
+(defun gecko-host-yank ()
+  "Put the text selected in the page in the kill ring."
+  (interactive)
+  (kill-new (or (gecko-host--query "selection") ""))
+  (evil-exit-visual-state))
+
+(defun gecko-host-find (&optional backward)
+  "Find text in the page as it is typed, BACKWARD with a prefix argument.
+The match is selected, for visual state to start from."
+  (interactive "P")
+  (let ((find (lambda (&rest _)
+                (gecko-host--page "find" `((text . ,(minibuffer-contents-no-properties))
+                                           (backward . ,(gecko-host--bool backward))
+                                           (again . :false)))))
+        text)
+    (gecko-host--page "findBegin")
+    (unwind-protect
+        (setq text (minibuffer-with-setup-hook
+                       (lambda () (add-hook 'after-change-functions find nil t))
+                     (read-from-minibuffer (if backward "?" "/"))))
+      (gecko-host--page "findEnd" `((cancel . ,(gecko-host--bool (not text))))))
+    (setq gecko-host--search (cons text backward))))
+
+(defun gecko-host-find-backward ()
+  "Find text in the page backward as it is typed."
+  (interactive)
+  (gecko-host-find t))
+
+(defun gecko-host-find-next (count &optional reverse)
+  "Select the COUNTth next match of the last search, the other way with REVERSE."
+  (interactive "p")
+  (pcase-let ((`(,text . ,backward) gecko-host--search))
+    (unless text
+      (user-error "No search in this page yet"))
+    (dotimes (_ count)
+      (gecko-host--page "find" `((text . ,text)
+                                 (backward . ,(gecko-host--bool (xor backward reverse)))
+                                 (again . t))))))
+
+(defun gecko-host-find-previous (count)
+  "Select the COUNTth match of the last search, the other way."
+  (interactive "p")
+  (gecko-host-find-next count t))
+
+(defun gecko-host-insert ()
+  "Type into the page: into the field used last, or else the first in view."
+  (interactive)
+  (when (gecko-host--query "focusField")
+    (setq gecko-host--field-insert t))
+  (evil-insert-state))
+
+(defcustom gecko-host-hint-chars "asdfghjkl"
+  "The characters that link hints are made of."
+  :type 'string)
+
+(defun gecko-host-follow-hint ()
+  "Label what can be clicked in the page, and click the one whose label is typed."
+  (interactive)
+  (let* ((count (gecko-host--query "hints" `((chars . ,gecko-host-hint-chars))))
+         (length (if (zerop count) 0 (max 1 (ceiling (log count (length gecko-host-hint-chars))))))
+         (typed "")
+         picked)
+    (when (zerop count)
+      (user-error "Nothing to click in view"))
+    ;; Labels are all as long, so the last character picks.
+    (while (< (length typed) length)
+      (let ((char (read-char-exclusive (format "Hint: %s" typed))))
+        (unless (seq-contains-p gecko-host-hint-chars char)
+          (gecko-host--page "hintsClear")
+          (user-error "No such hint"))
+        (setq typed (concat typed (string char)))
+        (gecko-host--page "hintsFilter" `((typed . ,typed)))))
+    (setq picked (gecko-host--query "hintsPick" `((label . ,typed))))
+    (when picked
+      (setq gecko-host--field-insert t)
+      (evil-insert-state))))
+
+(defun gecko-host-activate ()
+  "Do what Return does to what has the page's focus."
+  (interactive)
+  (gecko-host--keys "<return>"))
+
+(defun gecko-host-next-button (count)
+  "Move the page's focus COUNT places on, as Tab does."
+  (interactive "p")
+  (dotimes (_ count) (gecko-host--keys "<tab>")))
+
+(defun gecko-host-previous-button (count)
+  "Move the page's focus COUNT places back, as Shift-Tab does."
+  (interactive "p")
+  (dotimes (_ count) (gecko-host--keys "S-<tab>")))
+
+(defun gecko-host-copy-link ()
+  "Put the address of the page in the kill ring."
+  (interactive)
+  (kill-new gecko-host--url)
+  (message "%s" gecko-host--url))
+
+(defun gecko-host-back ()
+  "Go back in the session's history."
+  (interactive)
+  (gecko-host--event "GeckoView:GoBack" '((userInteraction . t))))
+
+(defun gecko-host-forward ()
+  "Go forward in the session's history."
+  (interactive)
+  (gecko-host--event "GeckoView:GoForward" '((userInteraction . t))))
+
+(defun gecko-host-reload ()
+  "Load the page again."
+  (interactive)
+  (gecko-host--event "GeckoView:Reload" '((flags . 0))))
+
+(defun gecko-host-open (url)
+  "Show URL in the session."
+  (interactive (list (read-string "URL: " gecko-host--url)))
+  (gecko-host--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0))))
+
+;; Evil's commands of visual state move the page's selection.
+(evil-define-key* 'visual gecko-host-mode-map
+  [remap evil-forward-char] (gecko-host--moving "character" 1)
+  [remap evil-backward-char] (gecko-host--moving "character" -1)
+  [remap evil-forward-word-begin] (gecko-host--moving "word" 1)
+  [remap evil-forward-word-end] (gecko-host--moving "word" 1)
+  [remap evil-forward-WORD-begin] (gecko-host--moving "word" 1)
+  [remap evil-forward-WORD-end] (gecko-host--moving "word" 1)
+  [remap evil-backward-word-begin] (gecko-host--moving "word" -1)
+  [remap evil-backward-WORD-begin] (gecko-host--moving "word" -1)
+  [remap evil-next-line] (gecko-host--moving "line" 1)
+  [remap evil-previous-line] (gecko-host--moving "line" -1)
+  [remap evil-end-of-line] (gecko-host--moving "lineEdge" 1)
+  [remap evil-beginning-of-line] (gecko-host--moving "lineEdge" -1)
+  [remap evil-first-non-blank] (gecko-host--moving "lineEdge" -1)
+  [remap evil-scroll-page-down] (gecko-host--moving "page" 1)
+  [remap evil-scroll-page-up] (gecko-host--moving "page" -1)
+  [remap evil-goto-line] (gecko-host--moving "whole" 1)
+  [remap evil-goto-first-line] (gecko-host--moving "whole" -1)
+  [remap evil-yank] #'gecko-host-yank)
+
+;; The actions Appkit's theme gives keys to.
+(with-eval-after-load 'appkit-bindings
+  (appkit-bindings-define 'gecko-host-mode-map 'read-only
+                          'activate #'gecko-host-activate
+                          'refresh #'gecko-host-reload
+                          'next-button #'gecko-host-next-button
+                          'previous-button #'gecko-host-previous-button
+                          'copy-link #'gecko-host-copy-link
+                          'history-older #'gecko-host-back
+                          'history-newer #'gecko-host-forward)
+  (appkit-bindings-enable-evil 'gecko-host-mode-map))
+
 ;;;; What the page does
 
 (defun gecko-host--in-buffer (function)
@@ -290,10 +501,19 @@ It keeps it until a key bound to `gecko-host-leave-direct' in
      (cond ((and editable user (not (eq change 'lost)) (not gecko-host--direct))
             (setq gecko-host--field-insert t)
             (evil-insert-state))
-           ((and gecko-host--field-insert (or (eq change 'lost) (not editable)))
-            (setq gecko-host--field-insert nil)
-            (when (evil-insert-state-p)
-              (evil-normal-state)))))))
+           ;; Focus passes through nothing on its way from one element to
+           ;; another; only where it stays counts.
+           ((and gecko-host--field-insert (not editable))
+            (run-with-timer 0.1 nil #'gecko-host--left-field))))))
+
+(defun gecko-host--left-field ()
+  "Return to normal state if the field insert state was for has no focus."
+  (when (and gecko-host--field-insert (not gecko-host--field))
+    (setq gecko-host--field-insert nil)
+    (gecko-host--in-buffer
+     (lambda ()
+       (when (evil-insert-state-p)
+         (evil-normal-state))))))
 
 (defun gecko-host--screen (fullscreen locked)
   "Follow the page into and out of fullscreen and holding the pointer."
@@ -343,7 +563,9 @@ direct input to give it the keyboard"))))
         (cons 'gecko-host--direct-maps
               (delq 'gecko-host--direct-maps emulation-mode-map-alists)))
   (add-hook 'evil-insert-state-entry-hook #'gecko-host--forward nil t)
-  (add-hook 'evil-insert-state-exit-hook #'gecko-host--stop-forwarding nil t))
+  (add-hook 'evil-insert-state-exit-hook #'gecko-host--stop-forwarding nil t)
+  (add-hook 'evil-visual-state-entry-hook #'gecko-host--select nil t)
+  (add-hook 'evil-visual-state-exit-hook #'gecko-host--select nil t))
 
 (evil-set-initial-state 'gecko-host-mode 'normal)
 
@@ -367,6 +589,8 @@ direct input to give it the keyboard"))))
           (rename-buffer
            (format "*gecko: %s*" (gethash "title" (gethash "data" message)))
            t)))
+       ("GeckoView:LocationChange"
+        (setq gecko-host--url (gethash "uri" (gethash "data" message))))
        ("GeckoView:PageStart"
         ;; A new page has no field the user chose.
         (gecko-host--in-buffer

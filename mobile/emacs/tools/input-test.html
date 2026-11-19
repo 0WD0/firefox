@@ -10,17 +10,19 @@
   #lock { left: 220px; top: 20px; width: 100px; height: 40px; }
   #field { top: 80px; width: 300px; height: 30px; }
   #link { top: 130px; }
+  #words { position: absolute; left: 20px; top: 160px; margin: 0; }
   #tall { height: 3000px; }
 </style>
 <button id="button">button</button>
 <button id="lock">lock</button>
 <input id="field">
 <a id="link" href="#there">a link</a>
+<p id="words">alpha beta gamma delta</p>
 <div id="tall"></div>
 <script>
   const state = {
     clicks: 0, doubles: 0, text: "", taken: "", scroll: 0, over: "",
-    focus: "", escapes: 0, ups: 0, locked: false,
+    focus: "", escapes: 0, ups: 0, locked: false, selection: "", hash: "",
   };
   const show = () => (document.title = JSON.stringify(state));
   const button = document.getElementById("button");
@@ -54,6 +56,11 @@
     state.locked = !!document.pointerLockElement;
     show();
   });
+  document.addEventListener("selectionchange", () => {
+    state.selection = getSelection().toString();
+    show();
+  });
+  addEventListener("hashchange", () => ((state.hash = location.hash), show()));
   // A script, not the user, puts the focus in the field.
   setTimeout(() => field.focus(), 300);
   show();

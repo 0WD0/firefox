@@ -15,7 +15,7 @@
 ;; compositor's.
 ;;
 ;;     HOST_LOAD_PATH=EVIL frames/check.py OUT emacs EMACS \
-;;       file://.../input-test.html 80 \
+;;       file://.../input-test.html 90 \
 ;;       '(progn (setq input-test-out "OUT/input") (load ".../input-test.el"))'
 ;;
 ;; The virtual keyboard brings a keymap of its own, which stays Emacs's
@@ -32,6 +32,8 @@
 (global-set-key (kbd "C-c t") (lambda () (interactive) (push 'c-c-t input-test--ran)))
 ;; The user's choice of key, for the test.
 (define-key gecko-host-direct-map (kbd "C-M-q") #'gecko-host-leave-direct)
+;; Labels a, b, c, d for the button, the lock, the field and the link.
+(setq gecko-host-hint-chars "abcdefgh")
 
 (defun input-test--feed (&rest events)
   (setq unread-command-events (append unread-command-events events)))
@@ -135,6 +137,30 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "over") . "out")))
     ((input-test--move 40 140)
      (((input-test--page "over") . "link")))
+    ;; Evil's search finds text in the page and selects it.
+    ((input-test--feed ?/ ?b ?e ?t ?a 'return)
+     (((input-test--page "selection") . "beta")
+      (gecko-host--search . ("beta" . nil))))
+    ;; Visual state extends the page's selection, and yanking copies it.
+    ((input-test--feed ?v ?e)
+     (((input-test--state) . visual)
+      ((input-test--page "selection") . "beta gamma")))
+    ((input-test--feed ?y)
+     (((current-kill 0) . "beta gamma") ((input-test--state) . normal)))
+    ;; Following the link labelled d, then going back and forth.
+    ((progn (input-test--feed ?d) (gecko-host-follow-hint))
+     (((input-test--page "hash") . "#there")))
+    ((gecko-host-back)
+     (((input-test--page "hash") . "")))
+    ((gecko-host-forward)
+     (((input-test--page "hash") . "#there")))
+    ;; Entering insert state goes back into the field used last.
+    ((input-test--click 100 40)
+     (((input-test--page "focus") . "button")))
+    ((input-test--feed ?i)
+     (((input-test--state) . insert) ((input-test--page "focus") . "field")))
+    ((input-test--feed 'escape)
+     (((input-test--state) . normal)))
     ;; Back into the field, typed on the keyboard.
     ((input-test--feed ?i)
      (((input-test--state) . insert)))
@@ -171,9 +197,14 @@ The Emacs frame is taken to be in the corner of the output."
   (write-region (concat (string-join (reverse input-test--results) "\n") "\n")
                 nil input-test-out)
   (if (not steps)
-      (dolist (buffer '("*Messages*" "*gecko-output*"))
-        (with-current-buffer buffer
-          (write-region nil nil (concat input-test-out "-" (string-trim buffer "\\*" "\\*")))))
+      (progn
+        (dolist (buffer '("*Messages*" "*gecko-output*"))
+          (with-current-buffer buffer
+            (write-region nil nil (concat input-test-out "-"
+                                          (string-trim buffer "\\*" "\\*")))))
+        ;; The page's state at the end.
+        (write-region (buffer-name gecko-host--buffer) nil
+                      (concat input-test-out "-title")))
     (eval (caar steps) t)
     (run-with-timer 0.5 nil #'input-test--step (cdr steps) (cadar steps))))
 
