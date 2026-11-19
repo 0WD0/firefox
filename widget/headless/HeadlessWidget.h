@@ -73,6 +73,8 @@ class HeadlessWidget final : public nsIWidget {
   void Enable(bool aState) override;
   bool IsEnabled() const override;
   void SetFocus(Raise, mozilla::dom::CallerType aCallerType) override;
+  // Tells a host that presents this widget's frames the pointer's shape.
+  void SetCursor(const Cursor&) override;
   LayoutDeviceIntRect GetBounds() override { return mBounds; }
   void Invalidate(const LayoutDeviceIntRect& aRect) override {
     // TODO: see if we need to do anything here.

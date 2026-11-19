@@ -14,6 +14,7 @@
 #include "mozilla/Maybe.h"
 #include "mozilla/NativeKeyBindingsType.h"
 #include "mozilla/Preferences.h"
+#include "mozilla/Services.h"
 #include "mozilla/TextEventDispatcher.h"
 #include "mozilla/TextEvents.h"
 #include "mozilla/WritingModes.h"
@@ -21,6 +22,7 @@
 #include "mozilla/widget/HeadlessWidgetTypes.h"
 #include "mozilla/widget/PlatformWidgetTypes.h"
 #include "mozilla/widget/Screen.h"
+#include "nsIObserverService.h"
 #include "nsIScreen.h"
 
 using namespace mozilla;
@@ -194,6 +196,35 @@ void HeadlessWidget::SetFocus(Raise aRaise,
     if (topLevel->IsVisible()) {
       topLevel->RaiseWindow();
     }
+  }
+}
+
+void HeadlessWidget::SetCursor(const Cursor& aCursor) {
+  // CSS cursor keywords, in the order of nsCursor.
+  static const char* const kNames[] = {
+      "default",     "wait",          "text",        "pointer",
+      "n-resize",    "s-resize",      "w-resize",    "e-resize",
+      "nw-resize",   "se-resize",     "ne-resize",   "sw-resize",
+      "crosshair",   "move",          "help",        "copy",
+      "alias",       "context-menu",  "cell",        "grab",
+      "grabbing",    "progress",      "zoom-in",     "zoom-out",
+      "not-allowed", "col-resize",    "row-resize",  "no-drop",
+      "vertical-text", "all-scroll",  "nesw-resize", "nwse-resize",
+      "ns-resize",   "ew-resize",     "none",
+  };
+  static_assert(std::size(kNames) == eCursorCount);
+
+  const bool changed = aCursor.mDefaultCursor != mCursor.mDefaultCursor;
+  nsIWidget::SetCursor(aCursor);
+  if (!changed || !gfxPlatform::HostPresentsFrames()) {
+    return;
+  }
+  if (nsCOMPtr<nsIObserverService> observers = services::GetObserverService()) {
+    nsAutoString data;
+    data.AppendInt(mHostView);
+    data.Append(' ');
+    data.AppendASCII(kNames[aCursor.mDefaultCursor]);
+    observers->NotifyObservers(nullptr, "host-view-cursor", data.get());
   }
 }
 
