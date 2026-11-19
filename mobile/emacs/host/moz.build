@@ -1,0 +1,31 @@
+# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# widget/moz.build only builds the dispatcher base and its interface for the
+# android and uikit toolkits; build them here for gtk.
+XPIDL_SOURCES += [
+    "/widget/nsIGeckoViewBridge.idl",
+    "nsIEmacsHost.idl",
+]
+XPIDL_MODULE = "emacs_host"
+
+SOURCES += [
+    "/widget/EventDispatcherBase.cpp",
+    "EmacsBridge.cpp",
+]
+
+EXPORTS.mozilla.widget += [
+    "/widget/EventDispatcherBase.h",
+]
+
+XPCOM_MANIFESTS += [
+    "components.conf",
+]
+
+EXTRA_JS_MODULES += [
+    "EmacsHostChannel.sys.mjs",
+]
+
+FINAL_LIBRARY = "xul"

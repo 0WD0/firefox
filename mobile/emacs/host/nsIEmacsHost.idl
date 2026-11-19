@@ -1,0 +1,32 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+#include "nsIGeckoViewBridge.idl"
+
+/**
+ * Receives every event that no Gecko listener claimed.  DISPATCHER is the
+ * name of the dispatcher the event was sent on: empty for the runtime
+ * dispatcher, otherwise the name given to getDispatcherByName or createView.
+ */
+[scriptable, function, uuid(077f0ec0-7da0-44eb-b300-91cf59aeb986)]
+interface nsIEmacsHostSink : nsISupports
+{
+  void onEvent(in ACString dispatcher,
+               in AString event,
+               [optional] in jsval data,
+               [optional] in nsIGeckoViewEventCallback callback);
+};
+
+[scriptable, builtinclass, uuid(c942f802-9387-48b0-bf01-2443bf189abc)]
+interface nsIEmacsHost : nsISupports
+{
+  attribute nsIEmacsHostSink sink;
+
+  /**
+   * Make the dispatcher for one session window.  Pass the result as the
+   * window argument of geckoview.xhtml; INITDATA is the JSON text it reads
+   * back as nsIGeckoViewView.initData.
+   */
+  nsIGeckoViewView createView(in ACString name, in AString initData);
+};
