@@ -253,6 +253,15 @@ The Emacs frame is taken to be in the corner of the output."
       ((- (input-test--page "downs") input-test--downs) . 0)))
     ((input-test--feed ?i ?Q 'escape)
      (((input-test--page "text") . "x 中Qk")))
+    ;; A selection made backwards stays so in the page, which gives the copy
+    ;; nothing back to undo it with.
+    ((input-test--feed ?v ?h ?h)
+     (((buffer-local-value 'evil-state (gecko-host--field-buffer)) . visual)
+      ((with-current-buffer (gecko-host--field-buffer)
+         (cons (point) (gecko-host--field-selection)))
+       . (2 4 . 1))))
+    ((input-test--feed 'escape)
+     (((buffer-local-value 'evil-state (gecko-host--field-buffer)) . normal)))
     ;; A click in the field from the page types there.
     ((progn (gecko-host--leave-field-frame)
             (input-test--click 200 95))
