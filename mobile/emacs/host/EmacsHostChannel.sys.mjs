@@ -98,6 +98,15 @@ export class EmacsHostChannel {
       },
       safeForUntrustedWebProcess: true,
     });
+    ChromeUtils.registerWindowActor("EmacsLink", {
+      parent: { esModuleURI: "resource://gre/modules/EmacsLink.sys.mjs" },
+      child: {
+        esModuleURI: "resource://gre/modules/EmacsLink.sys.mjs",
+        events: { chromelinkclick: { capture: true, mozSystemGroup: true } },
+      },
+      allFrames: true,
+      safeForUntrustedWebProcess: true,
+    });
   }
 
   onStartRequest() {}

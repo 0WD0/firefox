@@ -316,6 +316,7 @@ export class GeckoViewNavigation extends GeckoViewModule {
     this._handleNewSessionAsync({
       aUri,
       aOpenWindowInfo,
+      aWhere,
       aName,
     }).then(
       result => {
@@ -345,7 +346,7 @@ export class GeckoViewNavigation extends GeckoViewModule {
    * Similar to handleNewSession. But this returns a promise to wait for new
    * browser.
    */
-  _handleNewSessionAsync({ aUri, aOpenWindowInfo, aName }) {
+  _handleNewSessionAsync({ aUri, aOpenWindowInfo, aWhere, aName }) {
     if (!this.enabled) {
       return Promise.reject();
     }
@@ -356,9 +357,12 @@ export class GeckoViewNavigation extends GeckoViewModule {
       .slice(1, -1)
       .replace(/-/g, "");
 
+    // Where the page or the user asked for it, as nsIBrowserDOMWindow's
+    // OPEN_* say, for the app to place it.
     const message = {
       uri: aUri ? aUri.displaySpec : "",
       newSessionId,
+      where: aWhere,
     };
 
     // The window might be already open by the time we get the response from
@@ -476,6 +480,7 @@ export class GeckoViewNavigation extends GeckoViewModule {
     return await this._handleNewSessionAsync({
       aUri,
       aOpenWindowInfo: aParams.openWindowInfo,
+      aWhere,
       aName,
     });
   }
@@ -556,6 +561,7 @@ export class GeckoViewNavigation extends GeckoViewModule {
         return await this._handleNewSessionAsync({
           aUri: uri,
           aOpenWindowInfo: openWindowInfo,
+          aWhere: where,
           aName: name,
         });
       }

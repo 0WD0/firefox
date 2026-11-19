@@ -32,9 +32,11 @@
  *       Takes the focus off what has it.
  *   hints {chars} -> count
  *       Labels what can be clicked in view with strings of CHARS.
- *   hintsFilter {typed}, hintsPick {label} -> field?, hintsClear
+ *   hintsFilter {typed}, hintsPick {label, where?} -> field?, hintsClear
  *       Hide the labels that do not start with TYPED; click the element of
- *       LABEL (focus it, if it is a field) and remove the labels.
+ *       LABEL (focus it, if it is a field) and remove the labels.  With
+ *       WHERE, "foreground" or "background", a link opens in a new page
+ *       instead, as EmacsLink.sys.mjs says.
  */
 
 const FIELDS =
@@ -120,7 +122,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
         }
         return null;
       case "hintsPick":
-        return this.#pick(data.label);
+        return this.#pick(data.label, data.where);
       case "hintsClear":
         this.#clearHints();
         return null;
@@ -307,7 +309,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
     this.#hints = null;
   }
 
-  #pick(label) {
+  #pick(label, where) {
     const hint = this.#hints?.find(candidate => candidate.label == label);
     this.#clearHints();
     if (!hint) {
@@ -317,6 +319,12 @@ export class EmacsCommandChild extends JSWindowActorChild {
     if (element.matches(FIELDS)) {
       element.focus();
       return true;
+    }
+    if (where && element.matches("a[href], area[href]")) {
+      this.manager
+        .getActor("EmacsLink")
+        .open(element.href, element.nodePrincipal, where);
+      return false;
     }
     element.focus();
     element.click();
