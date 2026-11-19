@@ -40,6 +40,10 @@
   "Return the names of the pages, sorted."
   (sort (mapcar #'buffer-name (hash-table-values gecko-host--pages))))
 
+(defun pages-test--message ()
+  "Return the echo area's message, with the address of this page cut."
+  (replace-regexp-in-string "file:[^?]*" "" (or (current-message) "")))
+
 (defun pages-test--url ()
   (buffer-local-value 'gecko-host--url (pages-test--opener)))
 
@@ -61,10 +65,12 @@
     ((kill-buffer (window-buffer))
      (((pages-test--names) . ("*gecko: opener*"))
       ((pages-test--shown) . "*gecko: opener*")))
-    ;; The middle button opens a link behind, where it draws nothing.
+    ;; The middle button opens a link behind, where it draws nothing, and
+    ;; says so.
     ((pages-test--click 85 'middle)
      (((pages-test--names) . ("*gecko: opener*" "*gecko: plain hidden*"))
-      ((pages-test--shown) . "*gecko: opener*")))
+      ((pages-test--shown) . "*gecko: opener*")
+      ((pages-test--message) . "Opened ?page=plain in the background")))
     ;; Shown, it draws.
     ((switch-to-buffer "*gecko: plain hidden*")
      (((pages-test--shown) . "*gecko: plain visible*")))
@@ -101,7 +107,8 @@
             (with-current-buffer (pages-test--opener)
               (gecko-host-follow-hint-in-background)))
      (((pages-test--names) . ("*gecko: opener*" "*gecko: plain hidden*"))
-      ((pages-test--shown) . "*gecko: opener*")))
+      ((pages-test--shown) . "*gecko: opener*")
+      ((pages-test--message) . "Opened ?page=plain in the background")))
     ;; Typing the address of a page switches to it.
     ((with-current-buffer (pages-test--opener)
        (gecko-host-open (buffer-local-value

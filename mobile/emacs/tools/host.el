@@ -28,8 +28,8 @@
 ;; category `gecko-host', when it opens in front, and in another window,
 ;; with the category `gecko-host-popup', when it is a popup, which the page
 ;; asked for with window features.  One that opens in the background is
-;; only a buffer until something shows it, and one opened as a new window
-;; gets a frame.  `gecko-host-open' loads a URL in the page, or switches to
+;; only a buffer until something shows it, which the echo area tells of as
+;; Firefox for Android does, and one opened as a new window gets a frame.  `gecko-host-open' loads a URL in the page, or switches to
 ;; the page that shows it.
 ;;
 ;; The keyboard follows Evil's states:
@@ -1434,14 +1434,15 @@ MESSAGE is the whole message."
     ("GeckoView:OnNewSession"
      (gecko-host--new-page (alist-get (gethash "where" data) gecko-host--where
                                       'foreground)
-                           (gethash "newSessionId" data) nil page)
+                           (gethash "newSessionId" data) nil page
+                           (gethash "uri" data))
      (gecko-host--reply message t))
     ("Emacs:OpenLink"
      (gecko-host--new-page (intern (gethash "where" data)) nil
                            `((uri . ,(gethash "uri" data)) (flags . 0)
                              (referrerSessionId
                               . ,(buffer-local-value 'gecko-host--id page)))
-                           page))
+                           page (gethash "uri" data)))
     ("GeckoView:DOMWindowClose" (kill-buffer page))
     ("Emacs:WebAuthn"
      (gecko-host--key-prompt data (gethash "cb" message)))
@@ -1477,10 +1478,11 @@ MESSAGE is the whole message."
     (dolist (line (butlast lines))
       (gecko-host--receive (json-parse-string line)))))
 
-(defun gecko-host--new-page (where &optional id load opener)
+(defun gecko-host--new-page (where &optional id load opener url)
   "Make a page for the session ID, a new one by default, and show it WHERE.
 WHERE is `foreground', `background', `popup' or `window'; OPENER is the
-page it comes from, whose window it shows in when in front.  Once its
+page it comes from, whose window it shows in when in front.  A page in
+the background is only told of, by URL, the address it opens.  Once its
 session is open, the page loads LOAD, GeckoView:LoadUri's data.  Return
 the page."
   (let ((page (generate-new-buffer "*gecko*")))
@@ -1489,7 +1491,8 @@ the page."
       (setq gecko-host--id (or id (format "s%d" (cl-incf gecko-host--last-page)))
             gecko-host--load load))
     (puthash (buffer-local-value 'gecko-host--id page) page gecko-host--pages)
-    (unless (eq where 'background)
+    (if (eq where 'background)
+        (message "Opened %s in the background" url)
       (when-let* ((window (and (buffer-live-p opener)
                                (with-current-buffer opener (gecko-host--window)))))
         (gecko-host--leave-field-frame)
