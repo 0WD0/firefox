@@ -107,7 +107,8 @@ gfxPlatformGtk::gfxPlatformGtk() {
   mIsX11Display = gfxPlatform::IsHeadless() ? false : GdkIsX11Display();
   if (XRE_IsParentProcess()) {
     InitX11EGLConfig();
-    if (IsWaylandDisplay() || gfxConfig::IsEnabled(Feature::X11_EGL)) {
+    if (IsWaylandDisplay() || gfxConfig::IsEnabled(Feature::X11_EGL) ||
+        HostPresentsFrames()) {
       gfxVars::SetUseEGL(true);
     }
     InitDmabufConfig();

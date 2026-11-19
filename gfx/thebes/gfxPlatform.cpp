@@ -1236,6 +1236,13 @@ bool gfxPlatform::IsHeadless() {
 }
 
 /* static */
+bool gfxPlatform::HostPresentsFrames() {
+  static const bool sPresents =
+      IsHeadless() && PR_GetEnv("EMACS_GECKO_FRAMES");
+  return sPresents;
+}
+
+/* static */
 bool gfxPlatform::UseRemoteCanvas() {
   return XRE_IsContentProcess() && gfx::gfxVars::UseAcceleratedCanvas2D();
 }
@@ -2419,7 +2426,7 @@ void gfxPlatform::InitCompositorAccelerationPrefs() {
                          "Acceleration blocked by safe-mode",
                          "FEATURE_FAILURE_COMP_SAFEMODE"_ns);
   }
-  if (IsHeadless()) {
+  if (IsHeadless() && !HostPresentsFrames()) {
     feature.ForceDisable(FeatureStatus::Blocked,
                          "Acceleration blocked by headless mode",
                          "FEATURE_FAILURE_COMP_HEADLESSMODE"_ns);
