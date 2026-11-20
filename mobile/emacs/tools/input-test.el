@@ -199,23 +199,25 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--state) . visual)))
     ((input-test--click 400 300)
      (((input-test--state) . motion) ((input-test--page "selection") . "")))
-    ;; Normal state has a caret, where the user clicked; Evil's motions
-    ;; move it, and yanking takes a motion or a text object.
-    ((progn (input-test--click 35 170)
-            (with-current-buffer (input-test--buffer) (gecko-host-caret)))
-     (((input-test--state) . normal) ((input-test--caret) . t)))
+    ;; With nothing selected, v enters normal state, which has a caret
+    ;; where the user clicked: the character it is on, selected.  Evil's
+    ;; motions move it, and yanking takes a motion or a text object.
+    ((progn (input-test--click 35 170) (input-test--feed ?v))
+     (((input-test--state) . normal)
+      ((length (input-test--page "selection")) . 1)))
     ;; The caret stays when the focus in the page moves.
     ((input-test--click 100 40)
-     (((input-test--page "focus") . "button") ((input-test--caret) . t)))
+     (((input-test--page "focus") . "button")))
     ((input-test--click 35 170)
-     (((input-test--page "focus") . "") ((input-test--caret) . t)))
+     (((input-test--page "focus") . "")
+      ((length (input-test--page "selection")) . 1)))
     ((input-test--feed ?0 ?w ?y ?w)
      (((current-kill 0) . "beta ") ((input-test--state) . normal)
-      ((input-test--page "selection") . "")))
+      ((input-test--page "selection") . "b")))
     ((input-test--feed ?y ?i ?w)
      (((current-kill 0) . "beta")))
     ((input-test--feed ?$ ?y ?b)
-     (((current-kill 0) . "delta")))
+     (((current-kill 0) . "delt")))
     ((input-test--feed ?y ?y)
      (((current-kill 0) . "alpha beta gamma delta")))
     ;; Paragraphs are the page's blocks of text.
@@ -227,7 +229,8 @@ The Emacs frame is taken to be in the corner of the output."
      (((current-kill 0) . "alpha")))
     ;; Visual state from there, the other end, and whole lines.
     ((input-test--feed ?0 ?w ?v ?e)
-     (((input-test--state) . visual) ((input-test--page "selection") . "beta")))
+     (((input-test--state) . visual) ((input-test--page "selection") . "beta")
+      ((input-test--caret) . t)))
     ((input-test--feed ?o ?b)
      (((input-test--page "selection") . "alpha beta")))
     ((input-test--feed ?V)
@@ -236,8 +239,7 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "selection") . "alpha beta")))
     ;; Escape leaves the selection for the caret, and the caret to browse.
     ((input-test--feed 'escape)
-     (((input-test--state) . normal) ((input-test--page "selection") . "")
-      ((input-test--caret) . t)))
+     (((input-test--state) . normal) ((input-test--page "selection") . "a")))
     ;; A caret that scrolled out of the view goes on from the text there.
     ((with-current-buffer (input-test--buffer)
        (gecko-host--page "scroll" '((unit . "whole") (forward . t) (count . 1))))

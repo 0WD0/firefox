@@ -41,14 +41,17 @@
 ;;   and Evil's motions scroll it.  Escape goes to the page, to close what
 ;;   it shows.  Evil's search finds text in the page, and entering insert
 ;;   state goes into the field used last, or the first one in view.
-;; - Normal state has a caret in the page's text, which Evil's motions
-;;   move, from where the user clicked or found text, or the top of the
-;;   view.  Yanking copies what a motion or a text object covers.
-;;   `gecko-host-caret' enters it, and Escape goes back to browsing.
+;; - Normal state has a caret in the page's text, as Vimium's caret mode
+;;   does: the character it is on, selected.  Evil's motions move it, from
+;;   where the user clicked or found text, or else from the text in view.
+;;   Yanking copies what a motion or a text object covers.  Escape goes
+;;   back to browsing.
 ;; - Visual state is the page's selection: the motions extend it, by
 ;;   whole lines too, and yanking copies it.  Selecting text with the
-;;   mouse enters it; leaving it, the selection is gone, and the state is
-;;   the one before.
+;;   mouse enters it, and so does `evil-visual-char' when text is
+;;   selected; with none it enters normal state, for a place to select
+;;   from.  Leaving it, the selection is gone, and the state is the one
+;;   before.
 ;; - Insert state gives the page every key but those of Evil's insert
 ;;   state and the prefixes in `gecko-host-exceptions'.  Evil's insert
 ;;   commands that edit text act on the page's field instead.
@@ -148,7 +151,7 @@ a field, of the field's page.")
 (defvar-local gecko-host--active nil
   "Whether the session draws, as a window shows it; `unknown' at first.")
 (defvar-local gecko-host--caret '(nil)
-  "What the page was last told of its caret, as (SHOWN . LINES).
+  "What the page was last told of its caret, as (MODE . LINES).
 A page begins without one.")
 
 (defvar-local gecko-host--focused nil
@@ -726,14 +729,17 @@ The copy goes on in the Evil state the page's buffer was in."
   "The last search in the page, as (TEXT . BACKWARD).")
 
 (defun gecko-host--select (&rest _)
-  "Show the page's caret in normal and visual state, and hide it in others.
+  "Give the page a caret in normal state and a selection in visual state.
 The page also hears whether the selection is of whole lines."
-  (let ((caret (cons (and (memq evil-state '(normal visual operator)) t)
+  (let ((caret (cons (pcase evil-state
+                       ((or 'normal 'operator) "caret")
+                       ('visual "visual"))
                      (and (evil-visual-state-p) (eq (evil-visual-type) 'line)))))
     (unless (equal caret gecko-host--caret)
       (setq gecko-host--caret caret)
-      (gecko-host--page "select" `((on . ,(gecko-host--bool (car caret)))
-                                   (lines . ,(gecko-host--bool (cdr caret))))))))
+      (gecko-host--page "select"
+                        `(,@(and (car caret) `((mode . ,(car caret))))
+                          (lines . ,(gecko-host--bool (cdr caret))))))))
 
 (defun gecko-host--unselect ()
   "Leave the page no selection, on the way out of visual state."
@@ -791,6 +797,14 @@ direction of SIGN, extending the selection in visual state."
   "Put a caret in the page's text, for Evil's motions to move."
   (interactive)
   (evil-normal-state))
+
+(defun gecko-host-visual ()
+  "Extend the text selected in the page, or put a caret in its text first.
+As in Vimium, there has to be a place to select from."
+  (interactive)
+  (if (gecko-host--query "selected")
+      (call-interactively #'evil-visual-char)
+    (evil-normal-state)))
 
 (defun gecko-host--copy ()
   "Put the text selected in the page in the kill ring; leave the caret
@@ -986,7 +1000,8 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
   "i" #'gecko-host-insert
   "a" #'gecko-host-insert
   "I" #'gecko-host-insert
-  "A" #'gecko-host-insert)
+  "A" #'gecko-host-insert
+  [remap evil-visual-char] #'gecko-host-visual)
 
 (evil-define-key* 'insert gecko-host-mode-map
   [remap evil-normal-state] #'evil-motion-state)

@@ -13,9 +13,12 @@
  *       Scrolls what can scroll that way nearest the focus, even from a
  *       field: by "line", "character" (sideways), "page" or "whole" to an
  *       end, or by "half" a page.
- *   select {on, lines}
- *       Shows the page's caret, or hides it.  With LINES the selection is
- *       of whole lines, whatever moves it.
+ *   select {mode, lines}
+ *       With the MODE "caret" the page has a caret, shown as the selection
+ *       of the character it is on, as in Vimium; with "visual" it has a
+ *       selection that the moves extend, with Gecko's caret at the end that
+ *       moves; with none, neither.  With LINES the selection is of whole
+ *       lines, whatever moves it.
  *   move {unit, forward, extend, count}
  *       Moves the caret, from the first text in view if it is not in view
  *       itself, by "character", "word" (to an end of one),
@@ -31,6 +34,8 @@
  *       Leaves the caret at the start of the selection, or else where it is.
  *   selection -> text
  *       The selected text.
+ *   selected -> bool
+ *       Whether text is selected in the view.
  *   caret -> bool
  *       Whether the caret shows.
  *   find {text, backward, again}
@@ -68,6 +73,9 @@ export class EmacsCommandChild extends JSWindowActorChild {
   #lastField = null;
   // The ends a selection of whole lines was moved to, {anchor, focus}.
   #lines = null;
+  // "caret" while the selection is the character the caret is on, "visual"
+  // while Emacs extends it, or null.
+  #mode = null;
   #findOrigin = null;
   #hints = null;
 
@@ -81,9 +89,11 @@ export class EmacsCommandChild extends JSWindowActorChild {
       Services.tm.dispatchToMainThread(() => {
         const window = this.contentWindow;
         if (window && !window.document.activeElement?.matches(FIELDS)) {
-          this.sendAsyncMessage("selected", {
-            on: !window.getSelection().isCollapsed,
-          });
+          const on = !window.getSelection().isCollapsed;
+          if (!on) {
+            this.#caret();
+          }
+          this.sendAsyncMessage("selected", { on });
         }
       });
     }
@@ -101,9 +111,10 @@ export class EmacsCommandChild extends JSWindowActorChild {
         this.#scroll(data);
         return null;
       case "select":
-        this.#select(data.on, data.lines);
+        this.#select(data.mode, data.lines);
         return null;
       case "move":
+        this.#uncaret();
         if (!data.extend) {
           this.#keep();
         }
@@ -112,12 +123,27 @@ export class EmacsCommandChild extends JSWindowActorChild {
             this.#move(data.unit, data.forward, data.extend);
           }
         });
+        if (!data.extend) {
+          this.#caret();
+        }
         this.#show();
+        if (data.unit == "whole") {
+          // The end of the text need not be that of the page.
+          this.#controller.completeScroll(data.forward);
+        }
         return null;
       case "object":
+        this.#uncaret();
         this.#object(data.unit, data.around);
         this.#show();
         return null;
+      case "selected": {
+        const selection = window.getSelection();
+        return (
+          !selection.isCollapsed &&
+          this.#shows(selection.getRangeAt(0).getBoundingClientRect())
+        );
+      }
       case "exchange": {
         const { anchorNode, anchorOffset, focusNode, focusOffset } =
           window.getSelection();
@@ -141,6 +167,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
             selection.collapse(selection.focusNode, selection.focusOffset);
           }
         }
+        this.#caret();
         return null;
       }
       case "selection":
@@ -233,7 +260,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
     );
   }
 
-  #select(on, lines) {
+  #select(mode, lines) {
     const window = this.contentWindow;
     const selection = window.getSelection();
     if (this.#lines && !lines) {
@@ -242,8 +269,14 @@ export class EmacsCommandChild extends JSWindowActorChild {
       selection.setBaseAndExtent(...anchor, ...focus);
       this.#lines = null;
     }
-    if (!on) {
-      window.windowUtils.setDocumentCaretVisible(false);
+    if (mode != "visual") {
+      this.#uncaret();
+    }
+    this.#mode = mode;
+    // Emacs's selection has the caret of the page at the end that moves;
+    // the character that is the caret needs none.
+    window.windowUtils.setDocumentCaretVisible(mode == "visual");
+    if (!mode) {
       return;
     }
     // The selection belongs to the page, not to a field.
@@ -251,60 +284,145 @@ export class EmacsCommandChild extends JSWindowActorChild {
       window.document.activeElement.blur();
     }
     this.#keep();
-    window.windowUtils.setDocumentCaretVisible(true);
+    this.#caret();
     if (lines && !this.#lines) {
       this.#lined(() => {}, true);
+    }
+  }
+
+  // In the view, of a box.
+  #shows(rect) {
+    const { innerWidth, innerHeight } = this.contentWindow;
+    return (
+      rect.height > 0 &&
+      rect.bottom > 0 &&
+      rect.right >= 0 &&
+      rect.top < innerHeight &&
+      rect.left <= innerWidth
+    );
+  }
+
+  /**
+   * As the caret, selects the character after it, or the one before where
+   * a line ends: a selection shows in any page, and Emacs's selection
+   * begins with it, as Vim's does.
+   */
+  #caret() {
+    const selection = this.contentWindow.getSelection();
+    if (this.#mode != "caret" || !selection.rangeCount) {
+      return;
+    }
+    selection.collapseToStart();
+    this.#place();
+    selection.modify("extend", "forward", "character");
+    if (!/[^\n]/.test(selection.toString())) {
+      selection.collapseToStart();
+      selection.modify("move", "backward", "character");
+      selection.modify("extend", "forward", "character");
+    }
+  }
+
+  /**
+   * Takes a caret at the edge of an element, where moves by more than
+   * characters leave it, to the text that follows there.
+   */
+  #place() {
+    const window = this.contentWindow;
+    const selection = window.getSelection();
+    const { focusNode: node, focusOffset: offset } = selection;
+    if (!selection.isCollapsed || node.nodeType != node.ELEMENT_NODE) {
+      return;
+    }
+    const walker = window.document.createTreeWalker(
+      node,
+      window.NodeFilter.SHOW_TEXT
+    );
+    let text;
+    if (offset < node.childNodes.length) {
+      walker.currentNode = node.childNodes[offset];
+      text =
+        walker.currentNode.nodeType == node.TEXT_NODE
+          ? walker.currentNode
+          : walker.nextNode();
+    }
+    for (; text; text = walker.nextNode()) {
+      if (text.data.trim()) {
+        selection.collapse(text, text.data.length - text.data.trimStart().length);
+        return;
+      }
+    }
+  }
+
+  // The selection that is the caret becomes the place the caret is at.
+  #uncaret() {
+    const selection = this.contentWindow.getSelection();
+    if (this.#mode == "caret" && selection.rangeCount) {
+      selection.collapseToStart();
     }
   }
 
   /**
    * Keeps the caret in the view, as Emacs keeps point in its window: a
    * caret that scrolled out of it, or whose text the page took away, goes
-   * to the first text that shows.  A selection stays as it is.
+   * to the text that shows first, text long enough to be more than a
+   * banner if there is any.  A selection stays as it is.
    */
   #keep() {
     const window = this.contentWindow;
-    const { innerWidth, innerHeight, document } = window;
+    const { innerHeight, document } = window;
     const selection = window.getSelection();
-    const shows = rect =>
-      rect.height > 0 &&
-      rect.bottom > 0 &&
-      rect.right >= 0 &&
-      rect.top < innerHeight &&
-      rect.left <= innerWidth;
+    const range = document.createRange();
     if (selection.rangeCount) {
       if (!selection.isCollapsed) {
         return;
       }
-      // At the edge of an element the caret has no box of its own.
-      const node = selection.focusNode;
-      const box = selection.getRangeAt(0).getBoundingClientRect();
-      const element = node.nodeType == node.ELEMENT_NODE ? node : node.parentElement;
-      if (shows(box.height > 0 ? box : element.getBoundingClientRect())) {
-        return;
+      // Only in text is there a character for the caret, and of the two
+      // beside it one may have no box, as space at the end of a line.
+      this.#place();
+      const { focusNode: node, focusOffset: offset } = selection;
+      if (node.nodeType == node.TEXT_NODE) {
+        range.selectNodeContents(node);
+        let box = range.getBoundingClientRect();
+        for (const from of [offset, offset - 1]) {
+          if (from >= 0 && from < node.data.length) {
+            range.setStart(node, from);
+            range.setEnd(node, from + 1);
+            const one = range.getBoundingClientRect();
+            if (one.height > 0) {
+              box = one;
+              break;
+            }
+          }
+        }
+        if (this.#shows(box)) {
+          return;
+        }
       }
     }
-    const walker = document.createTreeWalker(
-      document.body ?? document.documentElement,
-      window.NodeFilter.SHOW_TEXT
-    );
-    const range = document.createRange();
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!/\S/.test(node.data)) {
-        continue;
-      }
-      range.selectNodeContents(node);
-      for (const rect of range.getClientRects()) {
-        if (!shows(rect) || rect.width == 0) {
+    for (const least of [50, 1]) {
+      const walker = document.createTreeWalker(
+        document.body ?? document.documentElement,
+        window.NodeFilter.SHOW_TEXT
+      );
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.data.trim().length < least) {
           continue;
         }
-        // In the part of the line that shows, and not under something else.
-        const x = Math.max(rect.left, 0) + 1;
-        const y = (Math.max(rect.top, 0) + Math.min(rect.bottom, innerHeight)) / 2;
-        const at = document.caretPositionFromPoint(x, y);
-        if (at?.offsetNode == node) {
-          selection.collapse(node, at.offset);
-          return;
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          if (!this.#shows(rect) || rect.width == 0) {
+            continue;
+          }
+          // In the part of the line that shows, and not under something
+          // else.
+          const x = Math.max(rect.left, 0) + 1;
+          const y =
+            (Math.max(rect.top, 0) + Math.min(rect.bottom, innerHeight)) / 2;
+          const at = document.caretPositionFromPoint(x, y);
+          if (at?.offsetNode == node) {
+            selection.collapse(node, at.offset);
+            return;
+          }
         }
       }
     }
@@ -377,9 +495,38 @@ export class EmacsCommandChild extends JSWindowActorChild {
         controller.intraLineMove(forward, extend);
         return;
       case "whole":
-        // The end of the document's text need not be that of the page.
-        controller.completeMove(forward, extend);
-        controller.completeScroll(forward);
+        // Gecko's end of the document can be an element without text.
+        if (extend) {
+          controller.completeMove(forward, true);
+        } else {
+          const texts = this.contentWindow.document.createTreeWalker(
+            this.contentWindow.document.body,
+            NodeFilter.SHOW_TEXT,
+            node =>
+              node.data.trim() && node.parentElement.checkVisibility()
+                ? NodeFilter.FILTER_ACCEPT
+                : NodeFilter.FILTER_SKIP
+          );
+          const text = forward ? texts.lastChild() : texts.firstChild();
+          if (text) {
+            selection.collapse(
+              text,
+              forward
+                ? text.data.trimEnd().length - 1
+                : text.data.length - text.data.trimStart().length
+            );
+          }
+        }
+        return;
+      case "word":
+        // The caret is on the last character of a word, not after it.
+        if (forward && this.#mode == "caret") {
+          controller.characterMove(true, extend);
+        }
+        controller.wordMove(forward, extend);
+        if (forward && this.#mode == "caret" && !extend) {
+          controller.characterMove(false, false);
+        }
         return;
       default:
         controller[`${unit}Move`](forward, extend);
