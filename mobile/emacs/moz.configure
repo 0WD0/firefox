@@ -10,6 +10,10 @@
 # widget/uikit's nsWindow, so history stays in Places.
 imply_option("MOZ_PLACES", True)
 
+# Accounts and what they sync are the desktop's, in services/, driven by
+# host/EmacsAccount.sys.mjs in place of the desktop's front-end.
+imply_option("MOZ_SERVICES_SYNC", True)
+
 # Sites sniff for Firefox and turn other Gecko names away, so the UA is
 # Firefox's, as GeckoView's is.
 imply_option("MOZ_APP_UA_NAME", "Firefox")

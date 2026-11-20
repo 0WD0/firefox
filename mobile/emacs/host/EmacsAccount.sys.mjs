@@ -1,0 +1,124 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/**
+ * The user's Mozilla account and what it syncs, for the host: what the
+ * desktop's front-end does with services/fxaccounts and services/sync.
+ * Signing in is a page of the account server, which the host opens like any
+ * other; the page hands the outcome to FxAccountsWebChannel.
+ *
+ * Host to Gecko, on the runtime's dispatcher, each with a callback:
+ *   Emacs:Account:State -> state
+ *   Emacs:Account:SignIn -> {uri}
+ *       The page to sign in at.
+ *   Emacs:Account:Manage -> {uri}
+ *       The account's settings at the server.
+ *   Emacs:Account:Sync
+ *       Syncs now.
+ *   Emacs:Account:SignOut
+ *       Disconnects the account; what was synced stays.
+ * Gecko to host, on the runtime's dispatcher:
+ *   Emacs:Account state
+ *       Whenever it changes.  STATE is {status, email, syncing, lastSync,
+ *       engines}: STATUS is "not_configured", "signed_in", "not_verified" or
+ *       "login_failed", LASTSYNC is in milliseconds since the epoch or
+ *       absent, ENGINES the names of what syncs.
+ */
+
+const lazy = {};
+ChromeUtils.defineESModuleGetters(lazy, {
+  EnsureFxAccountsWebChannel:
+    "resource://gre/modules/FxAccountsWebChannel.sys.mjs",
+  EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
+  FxAccounts: "resource://gre/modules/FxAccounts.sys.mjs",
+  UIState: "resource://services-sync/UIState.sys.mjs",
+  Weave: "resource://services-sync/main.sys.mjs",
+  WeaveService: "moz-src:///services/sync/Weave.sys.mjs",
+  getFxAccountsSingleton: "resource://gre/modules/FxAccounts.sys.mjs",
+});
+
+const EVENTS = [
+  "Emacs:Account:State",
+  "Emacs:Account:SignIn",
+  "Emacs:Account:Manage",
+  "Emacs:Account:Sync",
+  "Emacs:Account:SignOut",
+];
+
+export class EmacsAccount {
+  QueryInterface = ChromeUtils.generateQI([
+    "nsIObserver",
+    "nsIGeckoViewEventListener",
+  ]);
+
+  observe(subject, topic) {
+    switch (topic) {
+      case "profile-after-change":
+        lazy.EventDispatcher.instance.registerListener(this, EVENTS);
+        Services.obs.addObserver(this, lazy.UIState.ON_UPDATE);
+        // The page that signs in needs its channel before it loads, and an
+        // account that is configured syncs without being asked.
+        lazy.EnsureFxAccountsWebChannel();
+        lazy.WeaveService.init();
+        return;
+      case lazy.UIState.ON_UPDATE:
+        lazy.EventDispatcher.instance.sendRequest(
+          "Emacs:Account",
+          this.#state()
+        );
+    }
+  }
+
+  #state() {
+    const { status, email, syncing, lastSync } = lazy.UIState.get();
+    const state = { status, syncing: !!syncing, engines: [] };
+    if (email) {
+      state.email = email;
+    }
+    if (lastSync) {
+      state.lastSync = lastSync.getTime();
+    }
+    if (status == lazy.UIState.STATUS_SIGNED_IN) {
+      state.engines = lazy.Weave.Service.engineManager
+        .getEnabled()
+        .map(engine => engine.name);
+    }
+    return state;
+  }
+
+  async onEvent(event, data, callback) {
+    try {
+      callback.onSuccess(await this.#handle(event));
+    } catch (error) {
+      callback.onError(String(error));
+    }
+  }
+
+  async #handle(event) {
+    const accounts = lazy.getFxAccountsSingleton();
+    switch (event) {
+      case "Emacs:Account:State":
+        return this.#state();
+      case "Emacs:Account:SignIn":
+        return {
+          uri: await lazy.FxAccounts.config.promiseConnectAccountURI(
+            "sync",
+            "emacs"
+          ),
+        };
+      case "Emacs:Account:Manage":
+        return {
+          uri: await lazy.FxAccounts.config.promiseManageURI("emacs"),
+        };
+      case "Emacs:Account:Sync":
+        await lazy.WeaveService.whenLoaded();
+        await lazy.Weave.Service.sync({ why: "user" });
+        return this.#state();
+      case "Emacs:Account:SignOut":
+        await accounts.signOut();
+        return this.#state();
+    }
+    throw new Error(`Unknown event ${event}`);
+  }
+}

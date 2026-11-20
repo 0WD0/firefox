@@ -1291,6 +1291,84 @@ FUNCTION gets the answer and whether it is a success."
   (gecko-host--send `((t . "event") (d . "") (e . ,event) (data . ,data)
                       (cb . ,gecko-host--last-callback))))
 
+;;;; The account
+
+;; The user's Mozilla account and what it syncs are Gecko's, as on the
+;; desktop; see EmacsAccount.sys.mjs.  Signing in is a page of the account
+;; server.
+
+(defvar gecko-host--account nil
+  "The state of the account as Gecko last told it, a hash table, or nil.")
+
+(defun gecko-host--account-text (state)
+  "Return a line that says STATE, the account's."
+  (let ((email (gethash "email" state))
+        (last (gethash "lastSync" state)))
+    (pcase (gethash "status" state)
+      ("not_configured" "No account")
+      ("not_verified" (format "%s: not confirmed yet" email))
+      ("login_failed" (format "%s: has to sign in again" email))
+      (_ (concat email ": "
+                 (cond ((eq (gethash "syncing" state) t) "syncing")
+                       (last (format-time-string "synced %F %R" (/ last 1000)))
+                       (t "not synced yet"))
+                 (format " (%s)"
+                         (mapconcat #'identity (gethash "engines" state)
+                                    " ")))))))
+
+(defun gecko-host--account-changed (state)
+  "Take the account's STATE from Gecko, and say what is new about it."
+  (let ((before (and gecko-host--account
+                     (list (gethash "status" gecko-host--account)
+                           (gethash "syncing" gecko-host--account)))))
+    (setq gecko-host--account state)
+    (unless (equal before (list (gethash "status" state)
+                                (gethash "syncing" state)))
+      (message "%s" (gecko-host--account-text state)))))
+
+(defun gecko-host--account-request (event what &optional done)
+  "Ask Gecko for the account's EVENT, doing WHAT.
+DONE gets the answer if it succeeds; otherwise say why WHAT failed."
+  (gecko-host--request
+   event nil
+   (lambda (answer ok)
+     (cond ((not ok) (message "%s failed: %s" what answer))
+           (done (funcall done answer))))))
+
+(defun gecko-host-account ()
+  "Say which account Gecko is signed in to and when it last synced."
+  (interactive)
+  (gecko-host--account-request
+   "Emacs:Account:State" "Asking for the account"
+   (lambda (state)
+     (setq gecko-host--account state)
+     (message "%s" (gecko-host--account-text state)))))
+
+(defun gecko-host-sign-in ()
+  "Open the page that signs Gecko in to a Mozilla account."
+  (interactive)
+  (gecko-host--account-request
+   "Emacs:Account:SignIn" "Signing in"
+   (lambda (answer) (gecko-host-browse (gethash "uri" answer)))))
+
+(defun gecko-host-manage-account ()
+  "Open the account's settings at its server."
+  (interactive)
+  (gecko-host--account-request
+   "Emacs:Account:Manage" "Opening the account"
+   (lambda (answer) (gecko-host-browse (gethash "uri" answer)))))
+
+(defun gecko-host-sync ()
+  "Sync with the account now."
+  (interactive)
+  (gecko-host--account-request "Emacs:Account:Sync" "Syncing"))
+
+(defun gecko-host-sign-out ()
+  "Disconnect Gecko from its account; what was synced stays."
+  (interactive)
+  (when (yes-or-no-p "Sign out of the account? ")
+    (gecko-host--account-request "Emacs:Account:SignOut" "Signing out")))
+
 (defun gecko-host--extension-request (event data what &optional done)
   "Ask Gecko's extension manager for EVENT with DATA, doing WHAT.
 DONE gets the answer if it succeeds; otherwise say why WHAT failed."
@@ -1620,6 +1698,7 @@ MESSAGE is the whole message."
          "GeckoView:WebExtension:OptionalPrompt")
      (run-at-time 0 nil #'gecko-host--extension-ask event data
                   (gethash "cb" message)))
+    ("Emacs:Account" (gecko-host--account-changed data))
     ((or "GeckoView:WebExtension:OnInstalled"
          "GeckoView:WebExtension:OnUninstalled"
          "GeckoView:WebExtension:OnEnabled"

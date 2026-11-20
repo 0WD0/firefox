@@ -34,3 +34,15 @@ pref("toolkit.telemetry.unified", false);
 
 pref("browser.dom.window.dump.enabled", true);
 pref("devtools.console.stdout.chrome", true);
+
+// The account, as on the desktop: signing in is a page of the account
+// server, which hands the outcome over through a WebChannel.
+pref("identity.fxaccounts.enabled", true);
+pref("identity.fxaccounts.remote.root", "https://accounts.firefox.com/");
+pref("identity.fxaccounts.contextParam", "oauth_webchannel_v1");
+pref("identity.fxaccounts.remote.profile.uri", "https://profile.accounts.firefox.com/v1");
+pref("identity.fxaccounts.remote.oauth.uri", "https://oauth.accounts.firefox.com/v1");
+pref("identity.fxaccounts.pairing.enabled", false);
+pref("identity.fxaccounts.autoconfig.uri", "");
+pref("identity.sync.tokenserver.uri", "https://token.services.mozilla.com/1.0/sync/1.5");
+pref("identity.fxaccounts.commands.missed.fetch_interval", 86400);

@@ -89,6 +89,9 @@ function getEngineModules() {
     };
     result.Form = { module: "forms.sys.mjs", symbol: "FormEngine" };
     result.History = { module: "history.sys.mjs", symbol: "HistoryEngine" };
+  }
+  // The engine reads the desktop front-end's windows.
+  if (AppConstants.MOZ_BUILD_APP == "browser") {
     result.Tab = { module: "tabs.sys.mjs", symbol: "TabEngine" };
   }
   if (Svc.PrefBranch.getBoolPref("engine.addresses.available", false)) {
