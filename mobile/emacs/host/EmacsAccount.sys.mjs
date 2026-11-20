@@ -21,9 +21,10 @@
  * Gecko to host, on the runtime's dispatcher:
  *   Emacs:Account state
  *       Whenever it changes.  STATE is {status, email, syncing, lastSync,
- *       engines}: STATUS is "not_configured", "signed_in", "not_verified" or
- *       "login_failed", LASTSYNC is in milliseconds since the epoch or
- *       absent, ENGINES the names of what syncs.
+ *       engines, problem}: STATUS is "not_configured", "signed_in",
+ *       "not_verified" or "login_failed", LASTSYNC is in milliseconds since
+ *       the epoch or absent, ENGINES the names of what syncs, PROBLEM Sync's
+ *       codes for what failed the last time, if anything did.
  */
 
 const lazy = {};
@@ -83,6 +84,16 @@ export class EmacsAccount {
       state.engines = lazy.Weave.Service.engineManager
         .getEnabled()
         .map(engine => engine.name);
+      // What went wrong the last time, in Sync's own words.
+      const { service, sync, login, engines } = lazy.Weave.Status;
+      const failed = Object.entries(engines)
+        .filter(([, code]) => code != "success.engine")
+        .map(([name, code]) => `${name}: ${code}`);
+      if (service != "success.status_ok") {
+        state.problem = [service, sync, login, ...failed]
+          .filter(code => code && !code.startsWith("success."))
+          .join(", ");
+      }
     }
     return state;
   }
