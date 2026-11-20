@@ -46,3 +46,6 @@ pref("identity.fxaccounts.pairing.enabled", false);
 pref("identity.fxaccounts.autoconfig.uri", "");
 pref("identity.sync.tokenserver.uri", "https://token.services.mozilla.com/1.0/sync/1.5");
 pref("identity.fxaccounts.commands.missed.fetch_interval", 86400);
+
+// GeckoView's debug log has the logins it offers to fill in, passwords and all.
+pref("geckoview.logging", "Warn");
