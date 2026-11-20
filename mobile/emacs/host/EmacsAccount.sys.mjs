@@ -62,6 +62,11 @@ export class EmacsAccount {
         // account that is configured syncs without being asked.
         lazy.EnsureFxAccountsWebChannel();
         lazy.WeaveService.init();
+        // The account's device hears of its commands through the push
+        // service, which the desktop's front-end starts.
+        Cc["@mozilla.org/push/Service;1"]
+          .getService(Ci.nsIPushService)
+          .wrappedJSObject.ensureReady();
         return;
       case lazy.UIState.ON_UPDATE:
         lazy.EventDispatcher.instance.sendRequest(
