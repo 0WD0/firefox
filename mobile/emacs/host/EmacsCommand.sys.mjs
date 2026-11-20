@@ -124,7 +124,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
           }
         });
         if (!data.extend) {
-          this.#caret();
+          this.#caret(data.unit == "character" && data.forward);
         }
         this.#show();
         if (data.unit == "whole") {
@@ -303,23 +303,60 @@ export class EmacsCommandChild extends JSWindowActorChild {
   }
 
   /**
-   * As the caret, selects the character after it, or the one before where
-   * a line ends: a selection shows in any page, and Emacs's selection
-   * begins with it, as Vim's does.
+   * As the caret, selects the character after it: a selection shows in any
+   * page, and Emacs's selection begins with it, as Vim's does.  Where no
+   * character shows there, at the end of a block or at the space a line
+   * wraps at, the caret goes to the one before, as at the end of a line
+   * in Vim; FORWARD has it go on to the next instead, for a move by
+   * characters to get past there, and only turn back where the text ends.
    */
-  #caret() {
+  #caret(forward = false) {
     const selection = this.contentWindow.getSelection();
     if (this.#mode != "caret" || !selection.rangeCount) {
       return;
     }
     selection.collapseToStart();
     this.#place();
-    selection.modify("extend", "forward", "character");
-    if (!/[^\n]/.test(selection.toString())) {
-      selection.collapseToStart();
-      selection.modify("move", "backward", "character");
-      selection.modify("extend", "forward", "character");
+    for (const direction of [forward, !forward]) {
+      for (let steps = 0; steps < 16; steps++) {
+        selection.modify("extend", "forward", "character");
+        if (direction && selection.isCollapsed) {
+          // From the end of a line that wraps to the start of the next.
+          selection.modify("extend", "forward", "character");
+        }
+        if (
+          /^[^\n]+$/.test(selection.toString()) &&
+          selection.getRangeAt(0).getBoundingClientRect().width > 0
+        ) {
+          return;
+        }
+        selection.collapseToStart();
+        if (!this.#step(direction)) {
+          break;
+        }
+      }
     }
+  }
+
+  /**
+   * Moves the collapsed selection by a character and returns whether that
+   * got it anywhere.  Where a line wraps, Gecko's caret has two places for
+   * one offset in the text, the end of the line and the start of the next,
+   * and its first move there only goes from one to the other.
+   */
+  #step(forward) {
+    const selection = this.contentWindow.getSelection();
+    const { focusNode, focusOffset } = selection;
+    for (let moves = 0; moves < 3; moves++) {
+      selection.modify("move", forward ? "forward" : "backward", "character");
+      if (
+        selection.focusNode != focusNode ||
+        selection.focusOffset != focusOffset
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

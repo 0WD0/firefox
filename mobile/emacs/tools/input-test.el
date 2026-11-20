@@ -244,6 +244,13 @@ The Emacs frame is taken to be in the corner of the output."
      (((current-kill 0) . "epsilon zeta")))
     ((input-test--feed ?{ ?y ?i ?w)
      (((current-kill 0) . "alpha")))
+    ;; From the end of a block it goes on to the next, as it comes back.
+    ((input-test--feed ?$ ?l)
+     (((input-test--page "selection") . "e")))
+    ((input-test--feed ?h)
+     (((input-test--page "selection") . "a")))
+    ((input-test--feed ?0)
+     (((input-test--page "selection") . "a")))
     ;; Visual state from there, the other end, and whole lines.
     ((input-test--feed ?0 ?w ?v ?e)
      (((input-test--state) . visual) ((input-test--page "selection") . "beta")
@@ -263,6 +270,14 @@ The Emacs frame is taken to be in the corner of the output."
      (((> (input-test--page "scroll") 1000) . t)))
     ((input-test--feed ?w ?y ?i ?w)
      (((current-kill 0) . "psi") ((> (input-test--page "scroll") 1000) . t)))
+    ;; The caret is on characters that show: it skips the space a line
+    ;; wraps at, going either way.
+    ((input-test--feed ?G)
+     (((input-test--page "selection") . "d")))
+    ((input-test--feed ?h ?h)
+     (((input-test--page "selection") . "b")))
+    ((input-test--feed ?l)
+     (((input-test--page "selection") . "c")))
     ((input-test--feed ?g ?g)
      (((input-test--page "scroll") . 0)))
     ((input-test--feed 'escape)
