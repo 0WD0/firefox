@@ -1419,7 +1419,7 @@ FUNCTION gets the answer and whether it is a success."
       ("not_configured" "No account")
       ("not_verified" (format "%s: not confirmed yet" email))
       ("login_failed" (format "%s: has to sign in again" email))
-      (_ (concat email ": "
+      (_ (concat email ", " (gethash "device" state) ": "
                  (cond ((eq (gethash "syncing" state) t) "syncing")
                        (last (format-time-string "synced %F %R" (/ last 1000)))
                        (t "not synced yet"))
