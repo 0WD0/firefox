@@ -61,6 +61,10 @@ The Emacs frame is taken to be in the corner of the output."
   (input-test--move x y)
   (input-test--wlrctl 'pointer 'click))
 
+(defun input-test--caret ()
+  "Return whether the page shows its caret."
+  (with-current-buffer (input-test--buffer) (gecko-host--query "caret")))
+
 (defun input-test--buffer ()
   "Return the page the test drives, the first one."
   (gethash "s1" gecko-host--pages))
@@ -199,7 +203,12 @@ The Emacs frame is taken to be in the corner of the output."
     ;; move it, and yanking takes a motion or a text object.
     ((progn (input-test--click 35 170)
             (with-current-buffer (input-test--buffer) (gecko-host-caret)))
-     (((input-test--state) . normal)))
+     (((input-test--state) . normal) ((input-test--caret) . t)))
+    ;; The caret stays when the focus in the page moves.
+    ((input-test--click 100 40)
+     (((input-test--page "focus") . "button") ((input-test--caret) . t)))
+    ((input-test--click 35 170)
+     (((input-test--page "focus") . "") ((input-test--caret) . t)))
     ((input-test--feed ?0 ?w ?y ?w)
      (((current-kill 0) . "beta ") ((input-test--state) . normal)
       ((input-test--page "selection") . "")))
@@ -227,7 +236,16 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "selection") . "alpha beta")))
     ;; Escape leaves the selection for the caret, and the caret to browse.
     ((input-test--feed 'escape)
-     (((input-test--state) . normal) ((input-test--page "selection") . "")))
+     (((input-test--state) . normal) ((input-test--page "selection") . "")
+      ((input-test--caret) . t)))
+    ;; A caret that scrolled out of the view goes on from the text there.
+    ((with-current-buffer (input-test--buffer)
+       (gecko-host--page "scroll" '((unit . "whole") (forward . t) (count . 1))))
+     (((> (input-test--page "scroll") 1000) . t)))
+    ((input-test--feed ?w ?y ?i ?w)
+     (((current-kill 0) . "psi") ((> (input-test--page "scroll") 1000) . t)))
+    ((input-test--feed ?g ?g)
+     (((input-test--page "scroll") . 0)))
     ((input-test--feed 'escape)
      (((input-test--state) . motion) ((input-test--page "escapes") . 1)))
     ;; Following the link labelled d, then going back and forth.

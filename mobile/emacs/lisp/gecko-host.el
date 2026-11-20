@@ -224,11 +224,7 @@ view last had there."
     (unless focused
       (gecko-host-leave-direct))
     (gecko-host--event "GeckoView:SetFocused"
-                       `((focused . ,(gecko-host--bool focused))))
-    ;; Gecko hides the caret of a window without the keyboard for good.
-    (when focused
-      (setq gecko-host--caret '(nil))
-      (gecko-host--select))))
+                       `((focused . ,(gecko-host--bool focused))))))
 
 ;;;; The keyboard
 
