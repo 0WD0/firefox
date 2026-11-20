@@ -28,7 +28,7 @@ PRODUCER = f"{HERE}/build/producer"
 TOUCH = f"{HERE}/build/touch.so"
 HOST = f"{HERE}/../host.py"
 HOST_EL = f"{HERE}/../../lisp/gecko-host.el"
-GECKO = f"{HERE}/../../../../obj-emacs/dist/bin/gecko-emacs"
+GECKO = shutil.which("gecko-emacs")
 
 CONFIG = """
 hotkey-overlay { skip-at-startup; }
