@@ -14,11 +14,11 @@
  *       field: by "line", "character" (sideways), "page" or "whole" to an
  *       end, or by "half" a page.
  *   select {on, lines}
- *       Shows the page's caret, at the selection there is if that is in
- *       view, or else at the top of the view; or hides it.  With LINES the
- *       selection is of whole lines, whatever moves it.
+ *       Shows the page's caret, or hides it.  With LINES the selection is
+ *       of whole lines, whatever moves it.
  *   move {unit, forward, extend, count}
- *       Moves the caret by "character", "word" (to an end of one),
+ *       Moves the caret, from the first text in view if it is not in view
+ *       itself, by "character", "word" (to an end of one),
  *       "wordStart", "line", "lineEdge" (to an end of the line),
  *       "paragraph" (to the start of a block of text), "page" or "whole",
  *       extending the selection with EXTEND.
@@ -31,6 +31,8 @@
  *       Leaves the caret at the start of the selection, or else where it is.
  *   selection -> text
  *       The selected text.
+ *   caret -> bool
+ *       Whether the caret shows.
  *   find {text, backward, again}
  *       Selects the next match of TEXT and scrolls to it.  Unless AGAIN,
  *       from where the search began, so that it can follow typing.
@@ -102,6 +104,9 @@ export class EmacsCommandChild extends JSWindowActorChild {
         this.#select(data.on, data.lines);
         return null;
       case "move":
+        if (!data.extend) {
+          this.#keep();
+        }
         this.#lined(() => {
           for (let i = 0; i < data.count; i++) {
             this.#move(data.unit, data.forward, data.extend);
@@ -140,6 +145,8 @@ export class EmacsCommandChild extends JSWindowActorChild {
       }
       case "selection":
         return window.getSelection().toString();
+      case "caret":
+        return this.#controller.caretVisible;
       case "findBegin": {
         // The search is the page's, not a field's.
         if (window.document.activeElement?.matches(FIELDS)) {
@@ -243,18 +250,63 @@ export class EmacsCommandChild extends JSWindowActorChild {
     if (window.document.activeElement?.matches(FIELDS)) {
       window.document.activeElement.blur();
     }
-    const anchor = selection.rangeCount && selection.anchorNode;
-    const anchorElement =
-      anchor && (anchor.nodeType == anchor.ELEMENT_NODE ? anchor : anchor.parentElement);
-    if (!anchorElement || !this.#inView(anchorElement)) {
-      const start = window.document.caretPositionFromPoint(8, 8);
-      if (start) {
-        selection.collapse(start.offsetNode, start.offset);
-      }
-    }
+    this.#keep();
     window.windowUtils.setDocumentCaretVisible(true);
     if (lines && !this.#lines) {
       this.#lined(() => {}, true);
+    }
+  }
+
+  /**
+   * Keeps the caret in the view, as Emacs keeps point in its window: a
+   * caret that scrolled out of it, or whose text the page took away, goes
+   * to the first text that shows.  A selection stays as it is.
+   */
+  #keep() {
+    const window = this.contentWindow;
+    const { innerWidth, innerHeight, document } = window;
+    const selection = window.getSelection();
+    const shows = rect =>
+      rect.height > 0 &&
+      rect.bottom > 0 &&
+      rect.right >= 0 &&
+      rect.top < innerHeight &&
+      rect.left <= innerWidth;
+    if (selection.rangeCount) {
+      if (!selection.isCollapsed) {
+        return;
+      }
+      // At the edge of an element the caret has no box of its own.
+      const node = selection.focusNode;
+      const box = selection.getRangeAt(0).getBoundingClientRect();
+      const element = node.nodeType == node.ELEMENT_NODE ? node : node.parentElement;
+      if (shows(box.height > 0 ? box : element.getBoundingClientRect())) {
+        return;
+      }
+    }
+    const walker = document.createTreeWalker(
+      document.body ?? document.documentElement,
+      window.NodeFilter.SHOW_TEXT
+    );
+    const range = document.createRange();
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!/\S/.test(node.data)) {
+        continue;
+      }
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (!shows(rect) || rect.width == 0) {
+          continue;
+        }
+        // In the part of the line that shows, and not under something else.
+        const x = Math.max(rect.left, 0) + 1;
+        const y = (Math.max(rect.top, 0) + Math.min(rect.bottom, innerHeight)) / 2;
+        const at = document.caretPositionFromPoint(x, y);
+        if (at?.offsetNode == node) {
+          selection.collapse(node, at.offset);
+          return;
+        }
+      }
     }
   }
 
@@ -325,7 +377,9 @@ export class EmacsCommandChild extends JSWindowActorChild {
         controller.intraLineMove(forward, extend);
         return;
       case "whole":
+        // The end of the document's text need not be that of the page.
         controller.completeMove(forward, extend);
+        controller.completeScroll(forward);
         return;
       default:
         controller[`${unit}Move`](forward, extend);

@@ -4841,9 +4841,11 @@ nsDOMWindowUtils::SetDocumentCaretVisible(bool aVisible) {
   NS_ENSURE_STATE(presShell);
   RefPtr<nsCaret> caret = presShell->GetOriginalCaret();
   NS_ENSURE_STATE(caret);
-  // As nsFocusManager::SetCaretVisible() does for browsing with a caret.
-  presShell->SetCaretEnabled(false);
+  caret->SetBrowsing(aVisible);
+  // As nsFocusManager::SetCaretVisible() does; it is the one that goes on
+  // from here, as focus moves.
   RefPtr<nsFrameSelection> selection = presShell->FrameSelection();
+  presShell->SetCaretEnabled(false);
   caret->SetSelection(&selection->NormalSelection());
   caret->SetVisibilityDuringSelection(aVisible);
   presShell->SetCaretReadOnly(false);

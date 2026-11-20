@@ -2240,10 +2240,10 @@ interface nsIDOMWindowUtils : nsISupports {
   attribute unsigned long microTaskLevel;
 
   /**
-   * Shows the caret at the document's selection, or hides it.  A caret that
-   * a text field had stays with the field's selection otherwise, and a
-   * document that is not editable has none.  It shows while text is
-   * selected too.
+   * Shows the caret at the document's selection, as browsing with a caret
+   * does for all documents, or no longer does.  The caret shows while text
+   * is selected too, and comes back when a text field that took it loses
+   * the focus, or the window has the focus again.
    */
   void setDocumentCaretVisible(in boolean aVisible);
 };
