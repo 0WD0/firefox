@@ -43,6 +43,7 @@
 ;;   the field used last, or the first one in view.
 ;; - Visual state is the page's selection: Evil's motions move its caret,
 ;;   from where the user clicked or found text, and yanking copies it.
+;;   Selecting text with the mouse enters it.
 ;; - Insert state gives the page every key but those of Evil's insert
 ;;   state and the prefixes in `gecko-host-exceptions'.  Evil's insert
 ;;   commands that edit text act on the page's field instead.
@@ -267,7 +268,7 @@ That is before Emacs dropped a shift it had no binding for, say."
 
 (defun gecko-host--page (op &optional fields)
   "Carry out the operation OP in the page, with FIELDS, an alist.
-See EmacsCommandChild.sys.mjs for the operations."
+See EmacsCommand.sys.mjs for the operations."
   (gecko-host--send `((t . "page") (id . ,gecko-host--id) (op . ,op) ,@fields)))
 
 (defun gecko-host--query (op &optional fields)
@@ -1444,6 +1445,13 @@ MESSAGE is the whole message."
                              (referrerSessionId
                               . ,(buffer-local-value 'gecko-host--id page)))
                            page (gethash "uri" data)))
+    ;; Text the mouse selected is a selection as any other, and a click
+    ;; that drops it ends visual state.
+    ("Emacs:Selection"
+     (with-current-buffer page
+       (if (eq (gethash "on" data) t)
+           (when (evil-normal-state-p) (evil-visual-state))
+         (when (evil-visual-state-p) (evil-exit-visual-state)))))
     ("GeckoView:DOMWindowClose" (kill-buffer page))
     ("Emacs:WebAuthn"
      (gecko-host--key-prompt data (gethash "cb" message)))

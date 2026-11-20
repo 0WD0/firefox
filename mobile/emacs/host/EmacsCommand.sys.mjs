@@ -37,6 +37,10 @@
  *       LABEL (focus it, if it is a field) and remove the labels.  With
  *       WHERE, "foreground" or "background", a link opens in a new page
  *       instead, as EmacsLink.sys.mjs says.
+ *
+ * And it tells the host what the mouse did to the page's selection, as the
+ * event Emacs:Selection {on} of the session: after the left button goes up
+ * outside a field, whether text is selected.
  */
 
 const FIELDS =
@@ -54,8 +58,20 @@ export class EmacsCommandChild extends JSWindowActorChild {
   #hints = null;
 
   handleEvent(event) {
-    if (event.type == "focusin" && event.target.matches?.(FIELDS)) {
-      this.#lastField = Cu.getWeakReference(event.target);
+    if (event.type == "focusin") {
+      if (event.target.matches?.(FIELDS)) {
+        this.#lastField = Cu.getWeakReference(event.target);
+      }
+    } else if (event.isTrusted && event.button == 0) {
+      // A click in a selection only takes it away after this event.
+      Services.tm.dispatchToMainThread(() => {
+        const window = this.contentWindow;
+        if (window && !window.document.activeElement?.matches(FIELDS)) {
+          this.sendAsyncMessage("selected", {
+            on: !window.getSelection().isCollapsed,
+          });
+        }
+      });
     }
   }
 
@@ -329,5 +345,15 @@ export class EmacsCommandChild extends JSWindowActorChild {
     element.focus();
     element.click();
     return false;
+  }
+}
+
+export class EmacsCommandParent extends JSWindowActorParent {
+  receiveMessage({ data }) {
+    // The dispatcher of the session's window speaks for it.
+    this.browsingContext.top.embedderElement?.ownerDocument.defaultView.WindowEventDispatcher.sendRequest(
+      "Emacs:Selection",
+      data
+    );
   }
 }

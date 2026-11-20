@@ -18,7 +18,7 @@
  *   {t:"resize", id, width, height}
  *   {t:"close", id}
  *   {t:"page", id, op, cb?, ...}                    an operation in the page,
- *                                                   see EmacsCommandChild.sys.mjs
+ *                                                   see EmacsCommand.sys.mjs
  *
  * The keyboard, the pointer and the input method do not come this way but
  * over the frame channel.
@@ -90,11 +90,16 @@ export class EmacsHostChannel {
 
     Services.geckoviewBridge.sink = (dispatcher, event, data, callback) =>
       this.#toHost(dispatcher, event, data, callback);
-    // The child only takes orders from here, so web pages may have it.
+    // The child takes orders from here and says only whether the mouse
+    // selected text, so web pages may have it.
     ChromeUtils.registerWindowActor("EmacsCommand", {
+      parent: { esModuleURI: "resource://gre/modules/EmacsCommand.sys.mjs" },
       child: {
-        esModuleURI: "resource://gre/modules/EmacsCommandChild.sys.mjs",
-        events: { focusin: {} },
+        esModuleURI: "resource://gre/modules/EmacsCommand.sys.mjs",
+        events: {
+          focusin: {},
+          mouseup: { capture: true, mozSystemGroup: true },
+        },
       },
       safeForUntrustedWebProcess: true,
     });

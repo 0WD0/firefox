@@ -184,6 +184,16 @@ The Emacs frame is taken to be in the corner of the output."
       ((input-test--page "selection") . "beta gamma")))
     ((input-test--feed ?y)
      (((current-kill 0) . "beta gamma") ((input-test--state) . normal)))
+    ;; What the mouse selects, a word with a double click, is visual state
+    ;; too, and a click that drops the selection ends it.
+    ((progn (input-test--click 35 170) (input-test--wlrctl 'pointer 'click))
+     (((input-test--state) . visual) ((input-test--page "selection") . "alpha")))
+    ((input-test--feed ?y)
+     (((current-kill 0) . "alpha") ((input-test--state) . normal)))
+    ((progn (input-test--click 35 170) (input-test--wlrctl 'pointer 'click))
+     (((input-test--state) . visual)))
+    ((input-test--click 400 300)
+     (((input-test--state) . normal) ((input-test--page "selection") . "")))
     ;; Following the link labelled d, then going back and forth.
     ((progn (input-test--feed ?d) (gecko-host-follow-hint))
      (((input-test--page "hash") . "#there")))
