@@ -19,10 +19,12 @@ export GIT_DIR="$(git -C "$root" rev-parse --absolute-git-dir)" \
        GIT_INDEX_FILE="$cache/index" GIT_WORK_TREE="$cache/src"
 tree=$(git rev-parse "$commit:firefox")
 if [ -f "$cache/tree" ]; then
+  # The merge refuses files whose state the index does not know.
+  git update-index -q --refresh
   git read-tree -m -u "$(cat "$cache/tree")" "$tree"
 else
   git read-tree "$tree"
-  git checkout-index -a
+  git checkout-index -a -u
 fi
 echo "$tree" >"$cache/tree"
 unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
