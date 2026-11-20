@@ -55,3 +55,18 @@ pref("geckoview.logging", "Warn");
 pref("dom.disable_open_during_load", true);
 // The host picks colors, not a panel of Gecko's.
 pref("dom.forms.html_color_picker.enabled", false);
+
+// What GeckoView's applications set in geckoview-prefs.js and holds off
+// Android too; the toolkit's own defaults are those of a build for tests.
+pref("dom.disable_window_move_resize", true);
+// Only signed extensions, and none with privileged experiment APIs.
+pref("xpinstall.signatures.required", true);
+pref("extensions.langpacks.signatures.required", true);
+pref("extensions.experiments.enabled", false);
+pref("xpinstall.whitelist.add", "https://addons.mozilla.org");
+// Unset, an extension gets the optional permissions it asks for unasked.
+pref("extensions.webextOptionalPermissionPrompts", true);
+pref("extensions.dataCollectionPermissions.enabled", true);
+pref("extensions.webextensions.early_background_wakeup_on_request", true);
+pref("extensions.update.enabled", true);
+pref("extensions.update.interval", 86400);
