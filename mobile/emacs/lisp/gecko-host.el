@@ -103,6 +103,7 @@
 (require 'cl-lib)
 (require 'delsel)
 (require 'subr-x)
+(require 'url-parse)
 (require 'evil)
 
 (declare-function ffap-read-file-or-url "ffap" (prompt guess))
@@ -1500,6 +1501,18 @@ the choice, and the options as GeckoViewAutocomplete gives them.")
   "Give Gecko's CALLBACK the answer DATA."
   (gecko-host--send `((t . "reply") (cb . ,callback) (ok . t) (data . ,data))))
 
+(defvar gecko-host--asking nil
+  "The name of the prompt of Gecko's that is being asked about, if any.")
+
+(defvar gecko-host--questions nil
+  "Gecko's prompts that wait to be asked about.
+A list of (PAGE DATA CALLBACK), the earliest first.")
+
+(defvar-local gecko-host--blocked nil
+  "The window or redirection Gecko kept the page from last.
+A list (ID CALLBACK ADDRESS) of the prompt, Gecko's callback for whether
+to let it happen after all, and where it goes.")
+
 (defun gecko-host--prompt (data callback)
   "Take Gecko's prompt DATA of the page, answered through CALLBACK."
   (pcase (gethash "type" data)
@@ -1514,8 +1527,212 @@ the choice, and the options as GeckoViewAutocomplete gives them.")
          (message (substitute-command-keys
                    "%d saved login%s for this field; \\[gecko-host-fill-login] fills one in")
                   (length options) (if (cdr options) "s" "")))))
-    ((or "Emacs:Login:Save" "Emacs:Login:Choose")
-     (run-at-time 0 nil #'gecko-host--login-ask data callback))))
+    ;; As Firefox's bar about these: said, and done only when asked for.
+    ((and (or "popup" "redirect") type)
+     (when gecko-host--blocked
+       (gecko-host--answer (cadr gecko-host--blocked) '((response . :false))))
+     (setq gecko-host--blocked
+           (list (gethash "id" data) callback (gethash "targetUri" data)))
+     (message (substitute-command-keys
+               "The page was kept from %s %s; \\[gecko-host-open-blocked] lets it")
+              (if (equal type "popup") "opening" "going to")
+              (gethash "targetUri" data)))
+    (_
+     (setq gecko-host--questions
+           (nconc gecko-host--questions
+                  (list (list (current-buffer) data callback))))
+     (run-at-time 0 nil #'gecko-host--ask))))
+
+(defun gecko-host--dismiss (id)
+  "Forget Gecko's prompt called ID, which Gecko took back."
+  (when (equal id (car gecko-host--logins))
+    (setq gecko-host--logins nil))
+  (when (equal id (car gecko-host--blocked))
+    (setq gecko-host--blocked nil))
+  (setq gecko-host--questions
+        (seq-remove (lambda (question) (equal (gethash "id" (cadr question)) id))
+                    gecko-host--questions))
+  (when (equal id gecko-host--asking)
+    (throw 'gecko-host--dismissed nil)))
+
+(defun gecko-host-open-blocked ()
+  "Let the page open the window, or go where, Gecko kept it from last."
+  (interactive)
+  (gecko-host--answer
+   (cadr (or gecko-host--blocked (user-error "The page was kept from nothing")))
+   '((response . t)))
+  (setq gecko-host--blocked nil))
+
+(defun gecko-host--ask ()
+  "Ask what Gecko's prompts in line ask, one after the other."
+  (unless gecko-host--asking
+    (while gecko-host--questions
+      (pcase-let ((`(,page ,data ,callback) (pop gecko-host--questions)))
+        (setq gecko-host--asking (gethash "id" data))
+        (gecko-host--answer
+         callback
+         (unwind-protect
+             (or (and (buffer-live-p page)
+                      (catch 'gecko-host--dismissed
+                        (condition-case nil
+                            (with-current-buffer page
+                              (let ((use-dialog-box nil))
+                                (gecko-host--question data)))
+                          (quit nil))))
+                 :null)
+           (setq gecko-host--asking nil)))))))
+
+(defun gecko-host--choice (prompt choices)
+  "Ask PROMPT with CHOICES, a list of (LABEL . VALUE), and return a VALUE.
+Each choice gets a key from its label."
+  (let (keys)
+    (dolist (choice choices)
+      (push (seq-find (lambda (key) (not (memq key keys)))
+                      (append (downcase (car choice)) "1234567890" nil))
+            keys))
+    (setq keys (nreverse keys))
+    (cdr (nth (seq-position
+               keys
+               (car (read-multiple-choice
+                     prompt
+                     (seq-mapn (lambda (key choice) (list key (car choice)))
+                               keys choices))))
+              choices))))
+
+(defun gecko-host--select-items (items &optional group)
+  "Return an alist of name and item for the choices ITEMS of a prompt.
+GROUP is the label of the group they are in."
+  (seq-mapcat
+   (lambda (item)
+     (let ((label (concat group (gethash "label" item ""))))
+       (cond ((eq (gethash "disabled" item) t) nil)
+             ((gethash "items" item)
+              (gecko-host--select-items (gethash "items" item)
+                                        (concat label " / ")))
+             ((eq (gethash "separator" item) t) nil)
+             (t (list (cons label item))))))
+   items))
+
+(defun gecko-host--question (data)
+  "Ask what Gecko's prompt DATA of the page asks and return the answer.
+Nil, as leaving the question, is to dismiss the prompt."
+  (let* ((host (url-host (url-generic-parse-url gecko-host--url)))
+         (text (concat (and host (not (equal host "")) (format "[%s] " host))
+                       (let ((text (gethash "msg" data)))
+                         (and (stringp text) text))))
+         (string (lambda (key table)
+                   (let ((value (gethash key table)))
+                     (and (stringp value) value)))))
+    (pcase (gethash "type" data)
+      ("alert"
+       (gecko-host--choice
+        text `(("ok" (checkValue . :false))
+               ,@(and (eq (gethash "hasCheck" data) t)
+                      `((,(gethash "checkMsg" data) (checkValue . t)))))))
+      ("button"
+       (gecko-host--choice
+        text (seq-remove
+              #'null
+              (seq-map-indexed
+               (lambda (title index)
+                 (and (stringp title)
+                      `(,(if (equal title "custom")
+                             (string-replace
+                              "&" "" (aref (gethash "btnCustomTitle" data) index))
+                           title)
+                        (button . ,index))))
+               (gethash "btnTitle" data)))))
+      ("text"
+       `((text . ,(read-string (concat text " ") (funcall string "value" data)))))
+      ("auth"
+       (let ((options (gethash "options" data)))
+         `(,@(and (equal (gethash "mode" data) "auth")
+                  `((username . ,(read-string
+                                  (concat text "\nUser name: ")
+                                  (funcall string "username" options)))))
+           (password . ,(read-passwd (if (equal (gethash "mode" data) "auth")
+                                         "Password: "
+                                       (concat text "\nPassword: ")))))))
+      ("choice"
+       (let* ((items (gecko-host--select-items (gethash "choices" data)))
+              (names (gecko-host--distinct (mapcar #'car items)))
+              (chosen (seq-filter (lambda (index)
+                                    (eq (gethash "selected" (cdr (nth index items)))
+                                        t))
+                                  (number-sequence 0 (1- (length items)))))
+              (prompt (if (equal text "") "Choose: " (concat text " ")))
+              (answer (if (equal (gethash "mode" data) "multiple")
+                          (completing-read-multiple
+                           prompt names nil t
+                           (mapconcat (lambda (index) (nth index names))
+                                      chosen ","))
+                        (list (completing-read
+                               prompt names nil t nil nil
+                               (and chosen (nth (car chosen) names)))))))
+         `((choices . ,(vconcat
+                        (mapcar (lambda (name)
+                                  (gethash "id" (cdr (nth (seq-position names name)
+                                                          items))))
+                                answer))))))
+      ("datetime"
+       (let ((mode (gethash "mode" data)))
+         `((datetime
+            . ,(read-string
+                (format "%s (%s): " (capitalize mode)
+                        (pcase mode
+                          ("date" "YYYY-MM-DD") ("time" "HH:MM")
+                          ("month" "YYYY-MM") ("week" "YYYY-Www")
+                          (_ "YYYY-MM-DDTHH:MM")))
+                (funcall string "value" data))))))
+      ("color"
+       (require 'color)
+       `((color . ,(apply #'color-rgb-to-hex
+                          `(,@(color-name-to-rgb
+                               (read-color (format "Color (now %s): "
+                                                   (gethash "value" data))))
+                            2)))))
+      ("file"
+       (pcase (gethash "mode" data)
+         ("folder"
+          `((files . [,(expand-file-name
+                        (read-directory-name "Upload the directory: " nil nil t))])))
+         ("multiple"
+          (let (files file)
+            (while (not (equal (setq file (read-file-name
+                                           "Upload the file (none to end): "
+                                           nil "" t))
+                               ""))
+              (push (expand-file-name file) files))
+            `((files . ,(vconcat (nreverse files))))))
+         (_ `((files . [,(expand-file-name
+                          (read-file-name "Upload the file: " nil nil t))])))))
+      ("repost"
+       `((allow . ,(or (y-or-n-p "Send what the form held again to show this page? ")
+                       :false))))
+      ("beforeUnload"
+       `((allow . ,(or (y-or-n-p (concat text "Leave the page, which may hold changes? "))
+                       :false))))
+      ("folderUpload"
+       `((allow . ,(or (y-or-n-p (format "%sUpload all the files of %s? " text
+                                         (gethash "directoryName" data)))
+                       :false))))
+      ("share"
+       (kill-new (or (funcall string "uri" data) (funcall string "text" data)
+                     (funcall string "title" data) ""))
+       (message "Copied what the page shares")
+       '((response . 0)))
+      ((or "Emacs:Login:Save" "Emacs:Login:Choose")
+       (gecko-host--login-question data)))))
+
+(defun gecko-host--distinct (names)
+  "Return NAMES with those that occur more than once numbered."
+  (let ((count 0))
+    (mapcar (lambda (name)
+              (cl-incf count)
+              (if (= (seq-count (lambda (other) (equal other name)) names) 1)
+                  name
+                (format "%s <%d>" name count)))
+            names)))
 
 (defun gecko-host--login-names (logins)
   "Name each of LOGINS, a sequence of Gecko's login entries, apart."
@@ -1546,38 +1763,32 @@ the choice, and the options as GeckoViewAutocomplete gives them.")
       (gecko-host--answer
        callback `((selection . ,(nth (seq-position names name) options)))))))
 
-(defun gecko-host--login-ask (data callback)
-  "Ask what Gecko's login manager asks in the prompt DATA, for CALLBACK."
-  (let ((origin (gethash "origin" data))
-        (use-dialog-box nil))
-    (gecko-host--answer
-     callback
-     (condition-case nil
-         (if (equal (gethash "type" data) "Emacs:Login:Choose")
-             (let ((names (gecko-host--login-names
-                           (seq-map (lambda (name)
-                                      (let ((login (make-hash-table :test 'equal)))
-                                        (puthash "username" name login)
-                                        login))
-                                    (gethash "usernames" data)))))
-               `((index . ,(seq-position
-                            names
-                            (completing-read
-                             (format "Change whose password for %s: " origin)
-                             names nil t)))))
-           (let ((name (gethash "username" data)))
-             (pcase (car (read-multiple-choice
-                          (format (if (eq (gethash "change" data) t)
-                                      "Update the password of %s for %s?"
-                                    "Save the password of %s for %s?")
-                                  (if (equal name "") "no username" name)
-                                  origin)
-                          '((?y "yes") (?n "not now")
-                            (?v "never" "Never ask for this site"))))
-               (?y '((save . t)))
-               (?v '((never . t)))
-               (_ :null))))
-       (quit :null)))))
+(defun gecko-host--login-question (data)
+  "Ask what Gecko's login manager asks in the prompt DATA; return the answer."
+  (let ((origin (gethash "origin" data)))
+    (if (equal (gethash "type" data) "Emacs:Login:Choose")
+        (let ((names (gecko-host--login-names
+                      (seq-map (lambda (name)
+                                 (let ((login (make-hash-table :test 'equal)))
+                                   (puthash "username" name login)
+                                   login))
+                               (gethash "usernames" data)))))
+          `((index . ,(seq-position
+                       names
+                       (completing-read
+                        (format "Change whose password for %s: " origin)
+                        names nil t)))))
+      (let ((name (gethash "username" data)))
+        (pcase (car (read-multiple-choice
+                     (format (if (eq (gethash "change" data) t)
+                                 "Update the password of %s for %s?"
+                               "Save the password of %s for %s?")
+                             (if (equal name "") "no username" name)
+                             origin)
+                     '((?y "yes") (?n "not now")
+                       (?v "never" "Never ask for this site"))))
+          (?y '((save . t)))
+          (?v '((never . t))))))))
 
 (defun gecko-host--extension-request (event data what &optional done)
   "Ask Gecko's extension manager for EVENT with DATA, doing WHAT.
@@ -1914,8 +2125,7 @@ MESSAGE is the whole message."
        (gecko-host--prompt (gethash "prompt" data) (gethash "cb" message))))
     ("GeckoView:Prompt:Dismiss"
      (with-current-buffer page
-       (when (equal (gethash "id" data) (car gecko-host--logins))
-         (setq gecko-host--logins nil))))
+       (gecko-host--dismiss (gethash "id" data))))
     ((or "GeckoView:WebExtension:OnInstalled"
          "GeckoView:WebExtension:OnUninstalled"
          "GeckoView:WebExtension:OnEnabled"

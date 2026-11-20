@@ -33,7 +33,7 @@
                           (gethash "change" data)
                           (length (gethash "options" data)))
                     login-test--asked)))
-(advice-add 'gecko-host--login-ask :before
+(advice-add 'gecko-host--question :before
             (lambda (&rest _)
               (setq unread-command-events (list login-test--answer))))
 

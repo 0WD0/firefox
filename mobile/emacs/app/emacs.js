@@ -49,3 +49,9 @@ pref("identity.fxaccounts.commands.missed.fetch_interval", 86400);
 
 // GeckoView's debug log has the logins it offers to fill in, passwords and all.
 pref("geckoview.logging", "Warn");
+
+// As the desktop's and GeckoView's applications set it: a page opens no
+// window the user did not ask for.
+pref("dom.disable_open_during_load", true);
+// The host picks colors, not a panel of Gecko's.
+pref("dom.forms.html_color_picker.enabled", false);

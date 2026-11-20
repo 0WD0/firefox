@@ -958,4 +958,11 @@ export var ActorManagerParent = {
 };
 
 ActorManagerParent.addJSProcessActors(JSPROCESSACTORS);
+if (AppConstants.MOZ_GECKOVIEW) {
+  // GeckoViewPrompt asks the embedder for these, also off Android.
+  delete JSWINDOWACTORS.Select;
+  delete JSWINDOWACTORS.DateTimePicker;
+  delete JSWINDOWACTORS.ColorPicker;
+}
+
 ActorManagerParent.addJSWindowActors(JSWINDOWACTORS);
