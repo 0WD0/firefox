@@ -2238,6 +2238,14 @@ interface nsIDOMWindowUtils : nsISupports {
   // Get/Set microtask level. If you don't know how microtasks work both in the
   // specification and Gecko, please don't use this.
   attribute unsigned long microTaskLevel;
+
+  /**
+   * Shows the caret at the document's selection, or hides it.  A caret that
+   * a text field had stays with the field's selection otherwise, and a
+   * document that is not editable has none.  It shows while text is
+   * selected too.
+   */
+  void setDocumentCaretVisible(in boolean aVisible);
 };
 
 /**

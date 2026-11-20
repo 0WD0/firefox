@@ -228,7 +228,6 @@ export class EmacsCommandChild extends JSWindowActorChild {
 
   #select(on, lines) {
     const window = this.contentWindow;
-    const controller = this.#controller;
     const selection = window.getSelection();
     if (this.#lines && !lines) {
       // The selection is again what was moved.
@@ -237,7 +236,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
       this.#lines = null;
     }
     if (!on) {
-      controller.setCaretEnabled(false);
+      window.windowUtils.setDocumentCaretVisible(false);
       return;
     }
     // The selection belongs to the page, not to a field.
@@ -253,8 +252,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
         selection.collapse(start.offsetNode, start.offset);
       }
     }
-    controller.setCaretEnabled(true);
-    controller.setCaretVisibilityDuringSelection(true);
+    window.windowUtils.setDocumentCaretVisible(true);
     if (lines && !this.#lines) {
       this.#lined(() => {}, true);
     }

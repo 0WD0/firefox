@@ -54,6 +54,7 @@
 #include "mozilla/media/MediaUtils.h"
 #include "nsCSSProps.h"
 #include "nsCaret.h"
+#include "nsFrameSelection.h"
 #include "nsCharsetSource.h"
 #include "nsComputedDOMStyle.h"
 #include "nsContentUtils.h"
@@ -4831,5 +4832,21 @@ nsDOMWindowUtils::SetMicroTaskLevel(uint32_t aLevel) {
   CycleCollectedJSContext* ccjs = CycleCollectedJSContext::Get();
   NS_ENSURE_STATE(ccjs);
   ccjs->SetMicroTaskLevel(aLevel);
+  return NS_OK;
+}
+
+NS_IMETHODIMP
+nsDOMWindowUtils::SetDocumentCaretVisible(bool aVisible) {
+  RefPtr<PresShell> presShell = GetPresShell();
+  NS_ENSURE_STATE(presShell);
+  RefPtr<nsCaret> caret = presShell->GetOriginalCaret();
+  NS_ENSURE_STATE(caret);
+  // As nsFocusManager::SetCaretVisible() does for browsing with a caret.
+  presShell->SetCaretEnabled(false);
+  RefPtr<nsFrameSelection> selection = presShell->FrameSelection();
+  caret->SetSelection(&selection->NormalSelection());
+  caret->SetVisibilityDuringSelection(aVisible);
+  presShell->SetCaretReadOnly(false);
+  presShell->SetCaretEnabled(aVisible);
   return NS_OK;
 }
