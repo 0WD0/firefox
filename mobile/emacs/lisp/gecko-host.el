@@ -2237,6 +2237,9 @@ MESSAGE is the whole message."
            (when (memq evil-state '(motion normal)) (evil-visual-state))
          (when (evil-visual-state-p) (evil-exit-visual-state)))))
     ("GeckoView:DOMWindowClose" (kill-buffer page))
+    ;; A page comes to the front when its notification is clicked; what
+    ;; else may is Gecko's to decide (dom.disable_window_flip).
+    ("GeckoView:FocusRequest" (run-at-time 0 nil #'gecko-host--front page))
     ("Emacs:WebAuthn"
      (gecko-host--key-prompt data (gethash "cb" message)))
     ((or "GeckoView:WebExtension:InstallPrompt"
@@ -2296,6 +2299,14 @@ MESSAGE is the whole message."
        (setq gecko-host--field-insert nil)
        (when (and (evil-insert-state-p) (not gecko-host--screen-state))
          (evil-motion-state))))))
+
+(defun gecko-host--front (page)
+  "Show PAGE and select its window."
+  (when (buffer-live-p page)
+    (if-let* ((window (get-buffer-window page t)))
+        (progn (select-frame-set-input-focus (window-frame window))
+               (select-window window))
+      (pop-to-buffer-same-window page))))
 
 (defun gecko-host--rename ()
   "Name the page after its title, or its address until it has one."
