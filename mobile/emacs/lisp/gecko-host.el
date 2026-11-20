@@ -1425,7 +1425,9 @@ FUNCTION gets the answer and whether it is a success."
                        (t "not synced yet"))
                  (format " (%s)"
                          (mapconcat #'identity (gethash "engines" state)
-                                    " ")))))))
+                                    " "))
+                 (and-let* ((problem (gethash "problem" state)))
+                   (format "; failed: %s" problem)))))))
 
 (defun gecko-host--account-changed (state)
   "Take the account's STATE from Gecko, and say what is new about it."
@@ -1456,11 +1458,18 @@ DONE gets the answer if it succeeds; otherwise say why WHAT failed."
      (message "%s" (gecko-host--account-text state)))))
 
 (defun gecko-host-sign-in ()
-  "Open the page that signs Gecko in to a Mozilla account."
+  "Open the page that signs Gecko in to a Mozilla account.
+Gecko keeps the account in its profile; signed in, only say so."
   (interactive)
   (gecko-host--account-request
-   "Emacs:Account:SignIn" "Signing in"
-   (lambda (answer) (gecko-host-browse (gethash "uri" answer)))))
+   "Emacs:Account:State" "Asking for the account"
+   (lambda (state)
+     (setq gecko-host--account state)
+     (if (equal (gethash "status" state) "signed_in")
+         (message "%s" (gecko-host--account-text state))
+       (gecko-host--account-request
+        "Emacs:Account:SignIn" "Signing in"
+        (lambda (answer) (gecko-host-browse (gethash "uri" answer))))))))
 
 (defun gecko-host-manage-account ()
   "Open the account's settings at its server."
