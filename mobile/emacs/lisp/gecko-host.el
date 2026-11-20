@@ -147,6 +147,10 @@ a field, of the field's page.")
 (defvar-local gecko-host--size nil "The session's size as (WIDTH . HEIGHT).")
 (defvar-local gecko-host--active nil
   "Whether the session draws, as a window shows it; `unknown' at first.")
+(defvar-local gecko-host--caret '(nil)
+  "What the page was last told of its caret, as (SHOWN . LINES).
+A page begins without one.")
+
 (defvar-local gecko-host--focused nil
   "Whether the session has the keyboard; `unknown' at first.")
 (defvar gecko-host--callbacks (make-hash-table)
@@ -220,7 +224,11 @@ view last had there."
     (unless focused
       (gecko-host-leave-direct))
     (gecko-host--event "GeckoView:SetFocused"
-                       `((focused . ,(gecko-host--bool focused))))))
+                       `((focused . ,(gecko-host--bool focused))))
+    ;; Gecko hides the caret of a window without the keyboard for good.
+    (when focused
+      (setq gecko-host--caret '(nil))
+      (gecko-host--select))))
 
 ;;;; The keyboard
 
@@ -720,10 +728,6 @@ The copy goes on in the Evil state the page's buffer was in."
 (defvar-local gecko-host--title nil "The title of the page the session shows.")
 (defvar-local gecko-host--search nil
   "The last search in the page, as (TEXT . BACKWARD).")
-
-(defvar-local gecko-host--caret '(nil)
-  "What the page was last told of its caret, as (SHOWN . LINES).
-A page begins without one.")
 
 (defun gecko-host--select (&rest _)
   "Show the page's caret in normal and visual state, and hide it in others.
