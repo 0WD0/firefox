@@ -37,13 +37,18 @@
 ;;
 ;; The keyboard follows Evil's states:
 ;;
-;; - Normal state browses: the page gets no keys, and Evil's motions
-;;   scroll it.  Escape goes to the page, to close what it shows.  Evil's
-;;   search finds text in the page, and entering insert state goes into
-;;   the field used last, or the first one in view.
-;; - Visual state is the page's selection: Evil's motions move its caret,
-;;   from where the user clicked or found text, and yanking copies it.
-;;   Selecting text with the mouse enters it.
+;; - Motion state browses, and pages begin in it: the page gets no keys,
+;;   and Evil's motions scroll it.  Escape goes to the page, to close what
+;;   it shows.  Evil's search finds text in the page, and entering insert
+;;   state goes into the field used last, or the first one in view.
+;; - Normal state has a caret in the page's text, which Evil's motions
+;;   move, from where the user clicked or found text, or the top of the
+;;   view.  Yanking copies what a motion or a text object covers.
+;;   `gecko-host-caret' enters it, and Escape goes back to browsing.
+;; - Visual state is the page's selection: the motions extend it, by
+;;   whole lines too, and yanking copies it.  Selecting text with the
+;;   mouse enters it; leaving it, the selection is gone, and the state is
+;;   the one before.
 ;; - Insert state gives the page every key but those of Evil's insert
 ;;   state and the prefixes in `gecko-host-exceptions'.  Evil's insert
 ;;   commands that edit text act on the page's field instead.
@@ -52,7 +57,7 @@
 ;;   `gecko-host-direct-map' is pressed.
 ;;
 ;; The page moves between them: a field the user focuses enters insert
-;; state, leaving it or loading another page returns to normal state, a
+;; state, leaving it or loading another page returns to motion state, a
 ;; fullscreen page is in insert state and a page that holds the pointer
 ;; has the whole keyboard.
 ;;
@@ -665,6 +670,9 @@ typing in the field and the frame shows."
 The copy goes on in the Evil state the page's buffer was in."
   (interactive)
   (let ((state (buffer-local-value 'evil-state (gecko-host--field-page))))
+    ;; The copy is text to edit, where browsing has no like.
+    (when (eq state 'motion)
+      (setq state 'normal))
     (unless (buffer-local-value 'gecko-host--generation
                                 (gecko-host--field-buffer))
       (user-error "No field in the page has the focus"))
@@ -713,27 +721,114 @@ The copy goes on in the Evil state the page's buffer was in."
 (defvar-local gecko-host--search nil
   "The last search in the page, as (TEXT . BACKWARD).")
 
+(defvar-local gecko-host--caret '(nil)
+  "What the page was last told of its caret, as (SHOWN . LINES).
+A page begins without one.")
+
 (defun gecko-host--select (&rest _)
-  "Show the page's caret while in visual state, and hide it after."
-  (gecko-host--page "select" `((on . ,(gecko-host--bool (evil-visual-state-p))))))
+  "Show the page's caret in normal and visual state, and hide it in others.
+The page also hears whether the selection is of whole lines."
+  (let ((caret (cons (and (memq evil-state '(normal visual operator)) t)
+                     (and (evil-visual-state-p) (eq (evil-visual-type) 'line)))))
+    (unless (equal caret gecko-host--caret)
+      (setq gecko-host--caret caret)
+      (gecko-host--page "select" `((on . ,(gecko-host--bool (car caret)))
+                                   (lines . ,(gecko-host--bool (cdr caret))))))))
+
+(defun gecko-host--unselect ()
+  "Leave the page no selection, on the way out of visual state."
+  (gecko-host--page "collapse" '((start . :false))))
+
+(defvar gecko-host--extend nil
+  "Non-nil while motions extend the selection outside visual state.")
+
+(defvar gecko-host--motions nil "The commands that move the page's caret.")
 
 (defun gecko-host--moving (unit sign)
-  "Return a command that moves the page's caret count UNITs, extending
-the selection, in the direction of SIGN."
-  (lambda (count)
-    (interactive "p")
-    (gecko-host--page "move" `((unit . ,unit) (forward . ,(gecko-host--bool (> sign 0)))
-                               (extend . t) (count . ,count)))))
+  "Return a command that moves the page's caret count UNITs in the
+direction of SIGN, extending the selection in visual state."
+  (let ((command
+         (lambda (count)
+           (interactive "p")
+           (gecko-host--page
+            "move" `((unit . ,unit) (forward . ,(gecko-host--bool (> sign 0)))
+                     (extend . ,(gecko-host--bool (or gecko-host--extend
+                                                      (evil-visual-state-p))))
+                     (count . ,count))))))
+    (push command gecko-host--motions)
+    command))
+
+(defun gecko-host--object (unit &optional around)
+  "Select the UNIT at the page's caret; see EmacsCommand.sys.mjs."
+  (gecko-host--page "object" `((unit . ,unit) (around . ,(gecko-host--bool around)))))
+
+(defun gecko-host-inner-word ()
+  "Select the word at the page's caret."
+  (interactive)
+  (gecko-host--object "word"))
+
+(defun gecko-host-a-word ()
+  "Select the word at the page's caret and the space after it."
+  (interactive)
+  (gecko-host--object "word" t))
+
+(defun gecko-host-line ()
+  "Select the line the page's caret is in, as it is laid out."
+  (interactive)
+  (gecko-host--object "line"))
+
+(defun gecko-host-paragraph ()
+  "Select the block of text the page's caret is in."
+  (interactive)
+  (gecko-host--object "paragraph"))
+
+(defun gecko-host-exchange ()
+  "Go to the other end of the page's selection."
+  (interactive)
+  (gecko-host--page "exchange"))
+
+(defun gecko-host-caret ()
+  "Put a caret in the page's text, for Evil's motions to move."
+  (interactive)
+  (evil-normal-state))
+
+(defun gecko-host--copy ()
+  "Put the text selected in the page in the kill ring; leave the caret
+at its start."
+  (kill-new (or (gecko-host--query "selection") ""))
+  (gecko-host--page "collapse" '((start . t))))
+
+(defun gecko-host-yank-motion (count)
+  "Copy the page's text from the caret over the motion typed next, COUNT
+times, or the text object typed next."
+  (interactive "P")
+  (pcase-let ((`(,motion ,count)
+               (let ((keys (nth 2 (evil-extract-count (this-command-keys)))))
+                 (evil-with-state operator
+                   ;; The command's own keys again mean the line, as with
+                   ;; Evil's operators.
+                   (cl-loop for keys on (listify-key-sequence keys) do
+                            (define-key evil-operator-shortcut-map
+                                        (vconcat keys) #'evil-line-or-visual-line))
+                   (evil-read-motion nil (and count (prefix-numeric-value count)))))))
+    (let ((gecko-host--extend t))
+      (cond ((memq motion gecko-host--motions) (funcall motion (or count 1)))
+            ((memq motion '(gecko-host-inner-word gecko-host-a-word
+                            gecko-host-line gecko-host-paragraph))
+             (funcall motion))
+            (t (user-error "Not a motion in a page"))))
+    (gecko-host--copy)))
 
 (defun gecko-host-yank ()
   "Put the text selected in the page in the kill ring."
   (interactive)
-  (kill-new (or (gecko-host--query "selection") ""))
+  (gecko-host--copy)
   (evil-exit-visual-state))
 
 (defun gecko-host-find (&optional backward)
   "Find text in the page as it is typed, BACKWARD with a prefix argument.
-The match is selected, for visual state to start from."
+The match is selected, for visual state to start from; in normal state
+the caret goes to it."
   (interactive "P")
   (let* ((page (current-buffer))
          (find (lambda (&rest _)
@@ -749,7 +844,13 @@ The match is selected, for visual state to start from."
                        (lambda () (add-hook 'after-change-functions find nil t))
                      (read-from-minibuffer (if backward "?" "/"))))
       (gecko-host--page "findEnd" `((cancel . ,(gecko-host--bool (not text))))))
+    (gecko-host--found)
     (setq gecko-host--search (cons text backward))))
+
+(defun gecko-host--found ()
+  "In normal state the caret goes to the match; elsewhere it stays selected."
+  (when (evil-normal-state-p)
+    (gecko-host--page "collapse" '((start . t)))))
 
 (defun gecko-host-find-backward ()
   "Find text in the page backward as it is typed."
@@ -765,7 +866,8 @@ The match is selected, for visual state to start from."
     (dotimes (_ count)
       (gecko-host--page "find" `((text . ,text)
                                  (backward . ,(gecko-host--bool (xor backward reverse)))
-                                 (again . t))))))
+                                 (again . t))))
+    (gecko-host--found)))
 
 (defun gecko-host-find-previous (count)
   "Select the COUNTth match of the last search, the other way."
@@ -877,26 +979,64 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
       (pop-to-buffer-same-window page)
     (gecko-host--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0)))))
 
-;; Evil's commands of visual state move the page's selection.
+;; Browsing has no state of Evil's to return to but motion state, whose
+;; map lacks these keys of normal state.
+(evil-define-key* 'motion gecko-host-mode-map
+  [escape] (lambda () (interactive) (gecko-host--keys "<escape>"))
+  "i" #'gecko-host-insert
+  "a" #'gecko-host-insert
+  "I" #'gecko-host-insert
+  "A" #'gecko-host-insert)
+
+(evil-define-key* 'insert gecko-host-mode-map
+  [remap evil-normal-state] #'evil-motion-state)
+
+;; Evil's motions move the page's caret in normal state, and its selection
+;; in visual state.
+(let ((motions
+       `(([remap evil-forward-char] ,(gecko-host--moving "character" 1))
+         ([remap evil-backward-char] ,(gecko-host--moving "character" -1))
+         ([remap evil-forward-word-begin] ,(gecko-host--moving "wordStart" 1))
+         ([remap evil-forward-WORD-begin] ,(gecko-host--moving "wordStart" 1))
+         ([remap evil-forward-word-end] ,(gecko-host--moving "word" 1))
+         ([remap evil-forward-WORD-end] ,(gecko-host--moving "word" 1))
+         ([remap evil-backward-word-begin] ,(gecko-host--moving "word" -1))
+         ([remap evil-backward-WORD-begin] ,(gecko-host--moving "word" -1))
+         ([remap evil-next-line] ,(gecko-host--moving "line" 1))
+         ([remap evil-previous-line] ,(gecko-host--moving "line" -1))
+         ([remap evil-next-visual-line] ,(gecko-host--moving "line" 1))
+         ([remap evil-previous-visual-line] ,(gecko-host--moving "line" -1))
+         ([remap evil-end-of-line] ,(gecko-host--moving "lineEdge" 1))
+         ([remap evil-beginning-of-line] ,(gecko-host--moving "lineEdge" -1))
+         ([remap evil-first-non-blank] ,(gecko-host--moving "lineEdge" -1))
+         ([remap evil-forward-paragraph] ,(gecko-host--moving "paragraph" 1))
+         ([remap evil-backward-paragraph] ,(gecko-host--moving "paragraph" -1))
+         ([remap evil-scroll-page-down] ,(gecko-host--moving "page" 1))
+         ([remap evil-scroll-page-up] ,(gecko-host--moving "page" -1))
+         ([remap evil-goto-line] ,(gecko-host--moving "whole" 1))
+         ([remap evil-goto-first-line] ,(gecko-host--moving "whole" -1)))))
+  (dolist (state '(normal visual))
+    (pcase-dolist (`(,key ,command) motions)
+      (evil-define-key* state gecko-host-mode-map key command))))
+
+(evil-define-key* 'normal gecko-host-mode-map
+  [remap evil-force-normal-state] #'evil-motion-state
+  [remap evil-yank] #'gecko-host-yank-motion)
+
 (evil-define-key* 'visual gecko-host-mode-map
-  [remap evil-forward-char] (gecko-host--moving "character" 1)
-  [remap evil-backward-char] (gecko-host--moving "character" -1)
-  [remap evil-forward-word-begin] (gecko-host--moving "word" 1)
-  [remap evil-forward-word-end] (gecko-host--moving "word" 1)
-  [remap evil-forward-WORD-begin] (gecko-host--moving "word" 1)
-  [remap evil-forward-WORD-end] (gecko-host--moving "word" 1)
-  [remap evil-backward-word-begin] (gecko-host--moving "word" -1)
-  [remap evil-backward-WORD-begin] (gecko-host--moving "word" -1)
-  [remap evil-next-line] (gecko-host--moving "line" 1)
-  [remap evil-previous-line] (gecko-host--moving "line" -1)
-  [remap evil-end-of-line] (gecko-host--moving "lineEdge" 1)
-  [remap evil-beginning-of-line] (gecko-host--moving "lineEdge" -1)
-  [remap evil-first-non-blank] (gecko-host--moving "lineEdge" -1)
-  [remap evil-scroll-page-down] (gecko-host--moving "page" 1)
-  [remap evil-scroll-page-up] (gecko-host--moving "page" -1)
-  [remap evil-goto-line] (gecko-host--moving "whole" 1)
-  [remap evil-goto-first-line] (gecko-host--moving "whole" -1)
-  [remap evil-yank] #'gecko-host-yank)
+  [remap evil-yank] #'gecko-host-yank
+  [remap exchange-point-and-mark] #'gecko-host-exchange)
+
+;; Evil's text objects, where the page has the like.
+(evil-define-key* '(operator visual) gecko-host-mode-map
+  [remap evil-inner-word] #'gecko-host-inner-word
+  [remap evil-inner-WORD] #'gecko-host-inner-word
+  [remap evil-a-word] #'gecko-host-a-word
+  [remap evil-a-WORD] #'gecko-host-a-word
+  [remap evil-inner-paragraph] #'gecko-host-paragraph
+  [remap evil-a-paragraph] #'gecko-host-paragraph
+  [remap evil-line] #'gecko-host-line
+  [remap evil-line-or-visual-line] #'gecko-host-line)
 
 ;; The actions Appkit's theme gives keys to.
 (with-eval-after-load 'appkit-bindings
@@ -926,14 +1066,14 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
          (run-with-timer 0.1 nil #'gecko-host--left-field (current-buffer)))))
 
 (defun gecko-host--left-field (page)
-  "Return PAGE to normal state if the field insert state was for has no focus."
+  "Return PAGE to motion state if the field insert state was for has no focus."
   (when (buffer-live-p page)
     (with-current-buffer page
       (when (and gecko-host--field-insert (not gecko-host--field))
         (setq gecko-host--field-insert nil)
         (gecko-host--leave-field-frame)
         (when (evil-insert-state-p)
-          (evil-normal-state))))))
+          (evil-motion-state))))))
 
 (defun gecko-host--screen (fullscreen locked)
   "Follow the page into and out of fullscreen and holding the pointer."
@@ -992,10 +1132,15 @@ direct input to give it the keyboard"))))
   (add-hook 'kill-buffer-hook #'gecko-host--close nil t)
   (add-hook 'evil-insert-state-entry-hook #'gecko-host--forward nil t)
   (add-hook 'evil-insert-state-exit-hook #'gecko-host--stop-forwarding nil t)
-  (add-hook 'evil-visual-state-entry-hook #'gecko-host--select nil t)
-  (add-hook 'evil-visual-state-exit-hook #'gecko-host--select nil t))
+  (dolist (hook '(evil-motion-state-entry-hook evil-normal-state-entry-hook
+                  evil-visual-state-entry-hook evil-insert-state-entry-hook
+                  ;; Visual state changes between characters and lines
+                  ;; within itself.
+                  post-command-hook))
+    (add-hook hook #'gecko-host--select nil t))
+  (add-hook 'evil-visual-state-exit-hook #'gecko-host--unselect nil t))
 
-(evil-set-initial-state 'gecko-host-mode 'normal)
+(evil-set-initial-state 'gecko-host-mode 'motion)
 
 ;;;; Security keys
 
@@ -1450,7 +1595,7 @@ MESSAGE is the whole message."
     ("Emacs:Selection"
      (with-current-buffer page
        (if (eq (gethash "on" data) t)
-           (when (evil-normal-state-p) (evil-visual-state))
+           (when (memq evil-state '(motion normal)) (evil-visual-state))
          (when (evil-visual-state-p) (evil-exit-visual-state)))))
     ("GeckoView:DOMWindowClose" (kill-buffer page))
     ("Emacs:WebAuthn"
@@ -1471,7 +1616,7 @@ MESSAGE is the whole message."
      (with-current-buffer page
        (setq gecko-host--field-insert nil)
        (when (and (evil-insert-state-p) (not gecko-host--screen-state))
-         (evil-normal-state))))))
+         (evil-motion-state))))))
 
 (defun gecko-host--rename ()
   "Name the page after its title, or its address until it has one."

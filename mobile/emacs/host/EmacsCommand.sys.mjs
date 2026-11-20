@@ -13,12 +13,22 @@
  *       Scrolls what can scroll that way nearest the focus, even from a
  *       field: by "line", "character" (sideways), "page" or "whole" to an
  *       end, or by "half" a page.
- *   select {on}
- *       Shows the page's caret to move a selection with, starting from the
- *       selection there is, or from the top of the view; or hides it.
+ *   select {on, lines}
+ *       Shows the page's caret, at the selection there is if that is in
+ *       view, or else at the top of the view; or hides it.  With LINES the
+ *       selection is of whole lines, whatever moves it.
  *   move {unit, forward, extend, count}
- *       Moves the caret by "character", "word", "line", "lineEdge" (to an
- *       end of the line), "page" or "whole", extending the selection.
+ *       Moves the caret by "character", "word" (to an end of one),
+ *       "wordStart", "line", "lineEdge" (to an end of the line),
+ *       "paragraph" (to the start of a block of text), "page" or "whole",
+ *       extending the selection with EXTEND.
+ *   object {unit, around}
+ *       Selects the "word", "line" or "paragraph" at the caret; a word with
+ *       the space after it if AROUND.
+ *   exchange
+ *       Swaps the ends of the selection.
+ *   collapse {start}
+ *       Leaves the caret at the start of the selection, or else where it is.
  *   selection -> text
  *       The selected text.
  *   find {text, backward, again}
@@ -54,6 +64,8 @@ const CLICKABLE =
 
 export class EmacsCommandChild extends JSWindowActorChild {
   #lastField = null;
+  // The ends a selection of whole lines was moved to, {anchor, focus}.
+  #lines = null;
   #findOrigin = null;
   #hints = null;
 
@@ -87,18 +99,43 @@ export class EmacsCommandChild extends JSWindowActorChild {
         this.#scroll(data);
         return null;
       case "select":
-        this.#select(data.on);
+        this.#select(data.on, data.lines);
         return null;
-      case "move": {
-        const move = `${data.unit == "lineEdge" ? "intraLine" : data.unit == "whole" ? "complete" : data.unit}Move`;
-        for (let i = 0; i < data.count; i++) {
-          this.#controller[move](data.forward, data.extend);
+      case "move":
+        this.#lined(() => {
+          for (let i = 0; i < data.count; i++) {
+            this.#move(data.unit, data.forward, data.extend);
+          }
+        });
+        this.#show();
+        return null;
+      case "object":
+        this.#object(data.unit, data.around);
+        this.#show();
+        return null;
+      case "exchange": {
+        const { anchorNode, anchorOffset, focusNode, focusOffset } =
+          window.getSelection();
+        if (this.#lines) {
+          const { anchor, focus } = this.#lines;
+          this.#lines = { anchor: focus, focus: anchor };
         }
-        this.#controller.scrollSelectionIntoView(
-          Ci.nsISelectionController.SELECTION_NORMAL,
-          Ci.nsISelectionController.SELECTION_FOCUS_REGION,
-          Ci.nsISelectionController.SCROLL_SYNCHRONOUS
-        );
+        window
+          .getSelection()
+          .setBaseAndExtent(focusNode, focusOffset, anchorNode, anchorOffset);
+        this.#show();
+        return null;
+      }
+      case "collapse": {
+        const selection = window.getSelection();
+        this.#lines = null;
+        if (selection.rangeCount) {
+          if (data.start) {
+            selection.collapseToStart();
+          } else {
+            selection.collapse(selection.focusNode, selection.focusOffset);
+          }
+        }
         return null;
       }
       case "selection":
@@ -189,9 +226,16 @@ export class EmacsCommandChild extends JSWindowActorChild {
     );
   }
 
-  #select(on) {
+  #select(on, lines) {
     const window = this.contentWindow;
     const controller = this.#controller;
+    const selection = window.getSelection();
+    if (this.#lines && !lines) {
+      // The selection is again what was moved.
+      const { anchor, focus } = this.#lines;
+      selection.setBaseAndExtent(...anchor, ...focus);
+      this.#lines = null;
+    }
     if (!on) {
       controller.setCaretEnabled(false);
       return;
@@ -200,7 +244,6 @@ export class EmacsCommandChild extends JSWindowActorChild {
     if (window.document.activeElement?.matches(FIELDS)) {
       window.document.activeElement.blur();
     }
-    const selection = window.getSelection();
     const anchor = selection.rangeCount && selection.anchorNode;
     const anchorElement =
       anchor && (anchor.nodeType == anchor.ELEMENT_NODE ? anchor : anchor.parentElement);
@@ -212,6 +255,196 @@ export class EmacsCommandChild extends JSWindowActorChild {
     }
     controller.setCaretEnabled(true);
     controller.setCaretVisibilityDuringSelection(true);
+    if (lines && !this.#lines) {
+      this.#lined(() => {}, true);
+    }
+  }
+
+  #show() {
+    this.#controller.scrollSelectionIntoView(
+      Ci.nsISelectionController.SELECTION_NORMAL,
+      Ci.nsISelectionController.SELECTION_FOCUS_REGION,
+      Ci.nsISelectionController.SCROLL_SYNCHRONOUS
+    );
+  }
+
+  /**
+   * Does MOVE to the selection; if it is one of whole lines, or BEGINs to
+   * be, to the ends it was moved to, and then takes it to the edges of
+   * their lines.
+   */
+  #lined(move, begin = false) {
+    const selection = this.contentWindow.getSelection();
+    const lines = this.#lines !== null || begin;
+    if (this.#lines) {
+      selection.setBaseAndExtent(...this.#lines.anchor, ...this.#lines.focus);
+    }
+    move();
+    if (!lines || !selection.rangeCount) {
+      return;
+    }
+    const anchor = [selection.anchorNode, selection.anchorOffset];
+    const focus = [selection.focusNode, selection.focusOffset];
+    this.#lines = { anchor, focus };
+    const range = this.contentWindow.document.createRange();
+    range.setStart(...anchor);
+    const forward = range.comparePoint(...focus) >= 0;
+    const edge = (point, toEnd) => {
+      selection.collapse(...point);
+      this.#controller.intraLineMove(toEnd, false);
+      return [selection.focusNode, selection.focusOffset];
+    };
+    const from = edge(anchor, !forward);
+    selection.setBaseAndExtent(...from, ...edge(focus, forward));
+  }
+
+  #move(unit, forward, extend) {
+    const controller = this.#controller;
+    const selection = this.contentWindow.getSelection();
+    switch (unit) {
+      case "wordStart": {
+        // Past the end of this word and of the next, then back to its
+        // start; unless there is no next.
+        controller.wordMove(forward, extend);
+        const { focusNode, focusOffset } = selection;
+        controller.wordMove(forward, extend);
+        if (
+          selection.focusNode != focusNode ||
+          selection.focusOffset != focusOffset
+        ) {
+          controller.wordMove(!forward, extend);
+        }
+        return;
+      }
+      case "paragraph": {
+        const point = this.#paragraph(forward);
+        if (point) {
+          selection[extend ? "extend" : "collapse"](...point);
+        }
+        return;
+      }
+      case "lineEdge":
+        controller.intraLineMove(forward, extend);
+        return;
+      case "whole":
+        controller.completeMove(forward, extend);
+        return;
+      default:
+        controller[`${unit}Move`](forward, extend);
+    }
+  }
+
+  // The element that lays out the text of NODE as a block.
+  #block(node) {
+    const window = this.contentWindow;
+    let element = node.nodeType == node.ELEMENT_NODE ? node : node.parentElement;
+    while (
+      element?.parentElement &&
+      /^(inline|contents|ruby)/.test(window.getComputedStyle(element).display)
+    ) {
+      element = element.parentElement;
+    }
+    return element;
+  }
+
+  /**
+   * The start of the text of the block after the caret's, or, backward, of
+   * the caret's own block, or of the one before if the caret is there.
+   */
+  #paragraph(forward) {
+    const window = this.contentWindow;
+    const selection = window.getSelection();
+    if (!selection.rangeCount) {
+      return null;
+    }
+    const here = this.#block(selection.focusNode);
+    const texts = window.document.createTreeWalker(
+      window.document.body,
+      NodeFilter.SHOW_TEXT,
+      node =>
+        node.data.trim() && node.parentElement.checkVisibility()
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_SKIP
+    );
+    texts.currentNode = selection.focusNode;
+    const start = node => [node, node.data.length - node.data.trimStart().length];
+    if (forward) {
+      for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+        if (this.#block(node) != here) {
+          return start(node);
+        }
+      }
+      return null;
+    }
+    // Back to the first text of a block: this one's, unless the caret is
+    // at it already.
+    const first = from => {
+      const block = this.#block(from);
+      let node = from;
+      texts.currentNode = from;
+      for (
+        let previous = texts.previousNode();
+        previous && this.#block(previous) == block;
+        previous = texts.previousNode()
+      ) {
+        node = previous;
+      }
+      return node;
+    };
+    let node = selection.focusNode;
+    if (node.nodeType != node.TEXT_NODE) {
+      texts.currentNode = node;
+      node = texts.previousNode();
+      return node && start(first(node));
+    }
+    let point = start(first(node));
+    if (point[0] == selection.focusNode && point[1] >= selection.focusOffset) {
+      texts.currentNode = point[0];
+      const before = texts.previousNode();
+      point = before && start(first(before));
+    }
+    return point;
+  }
+
+  #object(unit, around) {
+    const controller = this.#controller;
+    const selection = this.contentWindow.getSelection();
+    if (!selection.rangeCount) {
+      return;
+    }
+    this.#lines = null;
+    selection.collapse(selection.focusNode, selection.focusOffset);
+    switch (unit) {
+      case "word": {
+        controller.wordMove(true, false);
+        controller.wordMove(false, false);
+        controller.wordMove(true, true);
+        // The space after it, a character at a time while it is space.
+        for (let text = selection.toString(); around; ) {
+          controller.characterMove(true, true);
+          const longer = selection.toString();
+          if (longer.length == text.length) {
+            break;
+          }
+          if (/\S/.test(longer.slice(text.length))) {
+            controller.characterMove(false, true);
+            break;
+          }
+          text = longer;
+        }
+        return;
+      }
+      case "line":
+        controller.intraLineMove(false, false);
+        controller.intraLineMove(true, true);
+        return;
+      case "paragraph": {
+        const block = this.#block(selection.focusNode);
+        if (block) {
+          selection.selectAllChildren(block);
+        }
+      }
+    }
   }
 
   // Unlike window.find, this leaves the focus alone.

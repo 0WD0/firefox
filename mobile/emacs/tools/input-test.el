@@ -111,19 +111,19 @@ The Emacs frame is taken to be in the corner of the output."
       ;; The page's script put the focus in its field; that is no reason
       ;; to type there.
       ((input-test--page "focus") . "field")
-      ((input-test--state) . normal)))
+      ((input-test--state) . motion)))
     ;; A press in the view selects its window, and a click in the field
     ;; the script focused is the user's choice of it.
     ((input-test--click 100 95)
      (((eq (window-buffer) (input-test--buffer)) . t)
       ((input-test--state) . insert)))
     ((input-test--feed 'escape)
-     (((input-test--state) . normal)))
+     (((input-test--state) . motion)))
     ;; The click is the page's; leaving the field changes nothing.
     ((input-test--click 100 40)
      (((input-test--page "clicks") . 1)
       ((input-test--page "over") . "button")
-      ((input-test--state) . normal)))
+      ((input-test--state) . motion)))
     ((progn (input-test--wlrctl 'pointer 'click)
             (input-test--wlrctl 'pointer 'click))
      (((input-test--page "clicks") . 3) ((input-test--page "doubles") . 1)))
@@ -150,8 +150,8 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--feed ?中)
      (((input-test--page "text") . "x 中")))
     ((input-test--feed 'escape)
-     (((input-test--state) . normal) ((input-test--page "escapes") . 0)))
-    ;; In normal state Evil's motions scroll the page, which gets no keys.
+     (((input-test--state) . motion) ((input-test--page "escapes") . 0)))
+    ;; In motion state Evil's motions scroll the page, which gets no keys.
     ((input-test--feed ?j)
      (((> (setq input-test--line (input-test--page "scroll")) 0) . t)
       ((input-test--page "taken") . "j")))
@@ -183,17 +183,53 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--state) . visual)
       ((input-test--page "selection") . "beta gamma")))
     ((input-test--feed ?y)
-     (((current-kill 0) . "beta gamma") ((input-test--state) . normal)))
+     (((current-kill 0) . "beta gamma") ((input-test--state) . motion)))
     ;; What the mouse selects, a word with a double click, is visual state
     ;; too, and a click that drops the selection ends it.
     ((progn (input-test--click 35 170) (input-test--wlrctl 'pointer 'click))
      (((input-test--state) . visual) ((input-test--page "selection") . "alpha")))
     ((input-test--feed ?y)
-     (((current-kill 0) . "alpha") ((input-test--state) . normal)))
+     (((current-kill 0) . "alpha") ((input-test--state) . motion)
+      ((input-test--page "selection") . "")))
     ((progn (input-test--click 35 170) (input-test--wlrctl 'pointer 'click))
      (((input-test--state) . visual)))
     ((input-test--click 400 300)
+     (((input-test--state) . motion) ((input-test--page "selection") . "")))
+    ;; Normal state has a caret, where the user clicked; Evil's motions
+    ;; move it, and yanking takes a motion or a text object.
+    ((progn (input-test--click 35 170)
+            (with-current-buffer (input-test--buffer) (gecko-host-caret)))
+     (((input-test--state) . normal)))
+    ((input-test--feed ?0 ?w ?y ?w)
+     (((current-kill 0) . "beta ") ((input-test--state) . normal)
+      ((input-test--page "selection") . "")))
+    ((input-test--feed ?y ?i ?w)
+     (((current-kill 0) . "beta")))
+    ((input-test--feed ?$ ?y ?b)
+     (((current-kill 0) . "delta")))
+    ((input-test--feed ?y ?y)
+     (((current-kill 0) . "alpha beta gamma delta")))
+    ;; Paragraphs are the page's blocks of text.
+    ((input-test--feed ?} ?y ?i ?w)
+     (((current-kill 0) . "epsilon")))
+    ((input-test--feed ?y ?a ?p)
+     (((current-kill 0) . "epsilon zeta")))
+    ((input-test--feed ?{ ?y ?i ?w)
+     (((current-kill 0) . "alpha")))
+    ;; Visual state from there, the other end, and whole lines.
+    ((input-test--feed ?0 ?w ?v ?e)
+     (((input-test--state) . visual) ((input-test--page "selection") . "beta")))
+    ((input-test--feed ?o ?b)
+     (((input-test--page "selection") . "alpha beta")))
+    ((input-test--feed ?V)
+     (((input-test--page "selection") . "alpha beta gamma delta")))
+    ((input-test--feed ?v)
+     (((input-test--page "selection") . "alpha beta")))
+    ;; Escape leaves the selection for the caret, and the caret to browse.
+    ((input-test--feed 'escape)
      (((input-test--state) . normal) ((input-test--page "selection") . "")))
+    ((input-test--feed 'escape)
+     (((input-test--state) . motion) ((input-test--page "escapes") . 1)))
     ;; Following the link labelled d, then going back and forth.
     ((progn (input-test--feed ?d) (gecko-host-follow-hint))
      (((input-test--page "hash") . "#there")))
@@ -207,7 +243,7 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--feed ?i)
      (((input-test--state) . insert) ((input-test--page "focus") . "field")))
     ((input-test--feed 'escape)
-     (((input-test--state) . normal) ((input-test--field) . "x 中")))
+     (((input-test--state) . motion) ((input-test--field) . "x 中")))
     ;; The field's copy is Emacs's to edit, characters past the BMP too.
     ((input-test--in-field (goto-char (point-max)) (insert "😀a"))
      (((input-test--page "text") . "x 中😀a")))
@@ -289,7 +325,7 @@ The Emacs frame is taken to be in the corner of the output."
     ((gecko-host-leave-field)
      (((input-test--page "focus") . "") ((input-test--frame) . nil)
       ((eq (window-buffer) (input-test--buffer)) . t)
-      ((input-test--state) . normal)))
+      ((input-test--state) . motion)))
     ;; The rest types to the page again.
     ((progn (setopt gecko-host-field-in-page nil)
             (input-test--feed ?i))
@@ -297,15 +333,15 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--in-field (erase-buffer) (insert "x 中"))
      (((input-test--page "text") . "x 中")))
     ((input-test--feed 'escape)
-     (((input-test--state) . normal)))
+     (((input-test--state) . motion)))
     ;; Back into the field, typed on the keyboard.
     ((input-test--feed ?i)
      (((input-test--state) . insert)))
     ((input-test--wlrctl 'keyboard 'type "ok")
      (((input-test--page "text") . "x 中ok")))
     ((input-test--feed 'escape)
-     (((input-test--state) . normal)))
-    ;; The whole keyboard: normal state's keys reach the page as they are,
+     (((input-test--state) . motion)))
+    ;; The whole keyboard: motion state's keys reach the page as they are,
     ;; releases too, and none reach Emacs.
     ((progn (gecko-host-direct)
             (setq input-test--ups (input-test--page "ups")))
@@ -313,7 +349,7 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--wlrctl 'keyboard 'type "zz")
      (((input-test--page "text") . "x 中okzz") ((input-test--field) . "x 中okzz")
       ((- (input-test--page "ups") input-test--ups) . 2)
-      ((input-test--state) . normal)))
+      ((input-test--state) . motion)))
     ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
      (((input-test--local 'gecko-host--direct) . nil)
       ((input-test--page "text") . "x 中okzz")))
