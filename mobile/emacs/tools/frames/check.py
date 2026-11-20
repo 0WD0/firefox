@@ -34,6 +34,8 @@ CONFIG = """
 hotkey-overlay { skip-at-startup; }
 gestures { hot-corners { off; }; }
 prefer-no-csd
+// The tests click at pixels of the page.
+output "winit" { scale 1; }
 layout { gaps 0; focus-ring { off; }; border { off; }; }
 """
 
