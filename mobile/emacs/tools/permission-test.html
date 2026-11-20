@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>{}</title>
+<style>
+  body { margin: 0; }
+  button { position: absolute; left: 20px; width: 200px; height: 30px; }
+</style>
+<!-- One row of 40 pixels for each thing to click. -->
+<button style="top:10px" onclick="Notification.requestPermission().then(answer => state.notify = answer)">notify</button>
+<button style="top:50px" onclick="navigator.geolocation.getCurrentPosition(() => state.where = 'known', error => state.where = error.code)">where</button>
+<button style="top:90px" onclick="navigator.mediaDevices.getUserMedia({audio: true}).then(() => state.media = 'heard', error => state.media = error.name)">media</button>
+<button style="top:130px" onclick="navigator.clipboard.readText().then(() => state.clipboard = 'read', error => state.clipboard = error.name)">clipboard</button>
+<script>
+  // What the page was let do, for the test to read in the title.
+  const state = {};
+  setInterval(() => { document.title = JSON.stringify(state); }, 100);
+</script>

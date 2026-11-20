@@ -1506,7 +1506,11 @@ the choice, and the options as GeckoViewAutocomplete gives them.")
 
 (defvar gecko-host--questions nil
   "Gecko's prompts that wait to be asked about.
-A list of (PAGE DATA CALLBACK), the earliest first.")
+A list of (PAGE ID FUNCTION CALLBACK LEFT), the earliest first; see
+`gecko-host--later'.")
+
+(defvar-local gecko-host--recording nil
+  "The devices the page records from: \"camera\", \"microphone\".")
 
 (defvar-local gecko-host--blocked nil
   "The window or redirection Gecko kept the page from last.
@@ -1537,11 +1541,19 @@ to let it happen after all, and where it goes.")
                "The page was kept from %s %s; \\[gecko-host-open-blocked] lets it")
               (if (equal type "popup") "opening" "going to")
               (gethash "targetUri" data)))
-    (_
-     (setq gecko-host--questions
-           (nconc gecko-host--questions
-                  (list (list (current-buffer) data callback))))
-     (run-at-time 0 nil #'gecko-host--ask))))
+    (_ (gecko-host--later (gethash "id" data)
+                          (lambda () (gecko-host--question data))
+                          callback))))
+
+(defun gecko-host--later (id function callback &optional left)
+  "Ask the page's user with FUNCTION, in turn, and give CALLBACK its answer.
+ID names the question for Gecko to take back.  LEFT is the answer of a
+question the user leaves or Gecko takes back, by default none."
+  (setq gecko-host--questions
+        (nconc gecko-host--questions
+               (list (list (current-buffer) id function callback
+                           (or left :null)))))
+  (run-at-time 0 nil #'gecko-host--ask))
 
 (defun gecko-host--dismiss (id)
   "Forget Gecko's prompt called ID, which Gecko took back."
@@ -1550,7 +1562,7 @@ to let it happen after all, and where it goes.")
   (when (equal id (car gecko-host--blocked))
     (setq gecko-host--blocked nil))
   (setq gecko-host--questions
-        (seq-remove (lambda (question) (equal (gethash "id" (cadr question)) id))
+        (seq-remove (lambda (question) (equal (cadr question) id))
                     gecko-host--questions))
   (when (equal id gecko-host--asking)
     (throw 'gecko-host--dismissed nil)))
@@ -1567,8 +1579,9 @@ to let it happen after all, and where it goes.")
   "Ask what Gecko's prompts in line ask, one after the other."
   (unless gecko-host--asking
     (while gecko-host--questions
-      (pcase-let ((`(,page ,data ,callback) (pop gecko-host--questions)))
-        (setq gecko-host--asking (gethash "id" data))
+      (pcase-let ((`(,page ,id ,function ,callback ,left)
+                   (pop gecko-host--questions)))
+        (setq gecko-host--asking id)
         (gecko-host--answer
          callback
          (unwind-protect
@@ -1577,9 +1590,9 @@ to let it happen after all, and where it goes.")
                         (condition-case nil
                             (with-current-buffer page
                               (let ((use-dialog-box nil))
-                                (gecko-host--question data)))
+                                (funcall function)))
                           (quit nil))))
-                 :null)
+                 left)
            (setq gecko-host--asking nil)))))))
 
 (defun gecko-host--choice (prompt choices)
@@ -1613,11 +1626,15 @@ GROUP is the label of the group they are in."
              (t (list (cons label item))))))
    items))
 
+(defun gecko-host--site (&optional address)
+  "Return the host of ADDRESS, by default the page's, to start a question with."
+  (let ((host (url-host (url-generic-parse-url (or address gecko-host--url)))))
+    (if (member host '(nil "")) "" (format "[%s] " host))))
+
 (defun gecko-host--question (data)
   "Ask what Gecko's prompt DATA of the page asks and return the answer.
 Nil, as leaving the question, is to dismiss the prompt."
-  (let* ((host (url-host (url-generic-parse-url gecko-host--url)))
-         (text (concat (and host (not (equal host "")) (format "[%s] " host))
+  (let* ((text (concat (gecko-host--site)
                        (let ((text (gethash "msg" data)))
                          (and (stringp text) text))))
          (string (lambda (key table)
@@ -1723,6 +1740,114 @@ Nil, as leaving the question, is to dismiss the prompt."
        '((response . 0)))
       ((or "Emacs:Login:Save" "Emacs:Login:Choose")
        (gecko-host--login-question data)))))
+
+;;;; What pages may do
+
+(defconst gecko-host--permissions
+  '(("geolocation" . "know where you are")
+    ("desktop-notification" . "show notifications")
+    ("persistent-storage" . "keep its data when space runs short")
+    ("xr" . "use virtual reality devices")
+    ("midi" . "use MIDI devices")
+    ("midi-sysex" . "use MIDI devices, and reprogram them")
+    ("media-key-system-access" . "play protected media")
+    ("screen-wake-lock" . "keep the screen on"))
+  "What a page asks for with each of Gecko's permissions, to finish
+\"Let the page ...\".")
+
+(defun gecko-host--permission (data callback)
+  "Answer the request DATA of the page for a permission through CALLBACK.
+The answer is 1 to allow and 2 to block, which Gecko remembers for the
+site, or 0 for neither."
+  (pcase (gethash "perm" data)
+    ;; As Firefox starts out: no sound that was not asked for.
+    ("autoplay-media-audible" (gecko-host--answer callback 2))
+    ("autoplay-media-inaudible" (gecko-host--answer callback 1))
+    (permission
+     ;; Gecko asks every time, and leaves it to who answers to know the
+     ;; answer it was told to remember.
+     (let ((page (current-buffer)))
+       (gecko-host--request
+        "GeckoView:GetPermissionsByURI"
+        `((uri . ,(gethash "uri" data))
+          (privateBrowsingId . ,(if (eq (gethash "privateMode" data) t) 1 0)))
+        (lambda (answer _ok)
+          (if-let* ((known (seq-find
+                            (lambda (known)
+                              (and (equal (gethash "perm" known) permission)
+                                   (memq (gethash "value" known) '(1 2))))
+                            (gethash "permissions" answer))))
+              (gecko-host--answer callback (gethash "value" known))
+            (when (buffer-live-p page)
+              (with-current-buffer page
+                (gecko-host--later
+                 (gethash "requestId" data)
+                 (lambda ()
+                   (gecko-host--choice
+                    (if (equal permission "storage-access")
+                        (format "%sLet %s use its cookies on this site?"
+                                (gecko-host--site (gethash "uri" data))
+                                (gethash "thirdPartyOrigin" data))
+                      (format "%sLet the page %s?"
+                              (gecko-host--site (gethash "uri" data))
+                              (alist-get permission gecko-host--permissions
+                                         (format "have \"%s\"" permission)
+                                         nil #'equal)))
+                    '(("allow" . 1) ("block" . 2) ("not now" . 0))))
+                 callback 0))))))))))
+
+(defun gecko-host--media (data callback)
+  "Answer the request DATA of the page for a camera or microphone.
+CALLBACK takes the devices it may use, or nothing."
+  (gecko-host--later
+   'media
+   (lambda ()
+     (let* ((pick
+             (lambda (key what)
+               (let ((sources (gethash key data)))
+                 (and (vectorp sources)
+                      (let* ((names (gecko-host--distinct
+                                     (seq-map (lambda (source)
+                                                (gethash "name" source))
+                                              sources)))
+                             (name (if (cdr names)
+                                       (completing-read
+                                        (format "%sWhich %s: "
+                                                (gecko-host--site) what)
+                                        names nil t)
+                                     (car names))))
+                        (list key what name
+                              (gethash "id" (aref sources
+                                                  (seq-position names name)))))))))
+            (devices (delq nil (list (funcall pick "video" "camera")
+                                     (funcall pick "audio" "microphone")))))
+       (and (gecko-host--choice
+             (format "%sLet the page use %s?" (gecko-host--site)
+                     (mapconcat (pcase-lambda (`(,_ ,what ,name ,_))
+                                  (format "the %s %s" what name))
+                                devices " and "))
+             '(("allow" . t) ("block")))
+            (mapcar (pcase-lambda (`(,key ,_ ,_ ,id)) (cons (intern key) id))
+                    devices))))
+   callback))
+
+(defun gecko-host-forget-permissions ()
+  "Forget what the page's site was allowed and blocked, to be asked again."
+  (interactive)
+  (let ((site (gecko-host--site)))
+    (gecko-host--request
+     "GeckoView:GetPermissionsByURI"
+     `((uri . ,gecko-host--url) (privateBrowsingId . 0))
+     (lambda (answer _ok)
+       (let ((permissions (gethash "permissions" answer)))
+         (seq-doseq (permission permissions)
+           (gecko-host--send
+            `((t . "event") (d . "") (e . "GeckoView:SetPermission")
+              (data . ((principal . ,(gethash "principal" permission))
+                       (perm . ,(gethash "perm" permission))
+                       (newValue . 0) (privateMode . :false))))))
+         (message "%sForgot %d answer%s" site (length permissions)
+                  (if (= (length permissions) 1) "" "s")))))))
 
 (defun gecko-host--distinct (names)
   "Return NAMES with those that occur more than once numbered."
@@ -2123,6 +2248,39 @@ MESSAGE is the whole message."
     ("GeckoView:Prompt"
      (with-current-buffer page
        (gecko-host--prompt (gethash "prompt" data) (gethash "cb" message))))
+    ("GeckoView:ContentPermission"
+     (with-current-buffer page
+       (gecko-host--permission data (gethash "cb" message))))
+    ("GeckoView:MediaPermission"
+     (with-current-buffer page
+       (gecko-host--media data (gethash "cb" message))))
+    ;; Android's own permission for what the page was just allowed.
+    ("GeckoView:AndroidPermission" (gecko-host--reply message t))
+    ("GeckoView:MediaRecordingStatusChanged"
+     (let ((devices (mapcar (lambda (device) (gethash "type" device))
+                            (seq-filter
+                             (lambda (device)
+                               (equal (gethash "status" device) "recording"))
+                             (gethash "devices" data)))))
+       (with-current-buffer page
+         (unless (equal devices gecko-host--recording)
+           (setq gecko-host--recording devices)
+           (message "%sThe page %s" (gecko-host--site)
+                    (if devices
+                        (concat "is recording from the "
+                                (string-join devices " and "))
+                      "stopped recording"))))))
+    ("GeckoView:ClipboardPermissionRequest"
+     (with-current-buffer page
+       (gecko-host--later
+        'clipboard
+        (lambda ()
+          (and (y-or-n-p (format "%sLet the page read the clipboard? "
+                                 (gecko-host--site)))
+               t))
+        (gethash "cb" message) :false)))
+    ("GeckoView:DismissClipboardPermissionRequest"
+     (with-current-buffer page (gecko-host--dismiss 'clipboard)))
     ("GeckoView:Prompt:Dismiss"
      (with-current-buffer page
        (gecko-host--dismiss (gethash "id" data))))
