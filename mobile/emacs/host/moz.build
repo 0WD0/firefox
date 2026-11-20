@@ -40,6 +40,7 @@ EXTRA_JS_MODULES += [
     "EmacsCommand.sys.mjs",
     "EmacsHostChannel.sys.mjs",
     "EmacsLink.sys.mjs",
+    "EmacsLoginPrompter.sys.mjs",
     "EmacsWebAuthn.sys.mjs",
 ]
 

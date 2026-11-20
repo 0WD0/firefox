@@ -1489,6 +1489,96 @@ Gecko keeps the account in its profile; signed in, only say so."
   (when (yes-or-no-p "Sign out of the account? ")
     (gecko-host--account-request "Emacs:Account:SignOut" "Signing out")))
 
+;;;; Logins
+
+(defvar-local gecko-host--logins nil
+  "The saved logins Gecko offers for the field with the focus.
+A list (ID CALLBACK . OPTIONS): the prompt's name, Gecko's callback for
+the choice, and the options as GeckoViewAutocomplete gives them.")
+
+(defun gecko-host--answer (callback data)
+  "Give Gecko's CALLBACK the answer DATA."
+  (gecko-host--send `((t . "reply") (cb . ,callback) (ok . t) (data . ,data))))
+
+(defun gecko-host--prompt (data callback)
+  "Take Gecko's prompt DATA of the page, answered through CALLBACK."
+  (pcase (gethash "type" data)
+    ("Autocomplete:Select:Login"
+     ;; Not the passwords Gecko makes up, nor Relay's addresses.
+     (let ((options (seq-filter (lambda (option)
+                                  (zerop (logand (gethash "hint" option) 17)))
+                                (gethash "options" data))))
+       (if (not options)
+           (gecko-host--answer callback :null)
+         (setq gecko-host--logins `(,(gethash "id" data) ,callback . ,options))
+         (message (substitute-command-keys
+                   "%d saved login%s for this field; \\[gecko-host-fill-login] fills one in")
+                  (length options) (if (cdr options) "s" "")))))
+    ((or "Emacs:Login:Save" "Emacs:Login:Choose")
+     (run-at-time 0 nil #'gecko-host--login-ask data callback))))
+
+(defun gecko-host--login-names (logins)
+  "Name each of LOGINS, a sequence of Gecko's login entries, apart."
+  (let ((names (seq-map (lambda (login)
+                          (let ((name (gethash "username" login)))
+                            (if (member name '(nil "")) "(no username)" name)))
+                        logins)))
+    (seq-mapn (lambda (name login)
+                (if (= (seq-count (lambda (other) (equal other name)) names) 1)
+                    name
+                  (format "%s (%s)" name (gethash "origin" login))))
+              names logins)))
+
+(defun gecko-host-fill-login ()
+  "Fill in one of the saved logins Gecko offers for the field with the focus."
+  (interactive)
+  (with-current-buffer (or gecko-host--page (current-buffer))
+    (pcase-let* ((`(,_ ,callback . ,options)
+                  (or gecko-host--logins
+                      (user-error "No saved login is offered here")))
+                 (names (gecko-host--login-names
+                         (mapcar (lambda (option) (gethash "value" option))
+                                 options)))
+                 (name (if (cdr names)
+                           (completing-read "Login: " names nil t)
+                         (car names))))
+      (setq gecko-host--logins nil)
+      (gecko-host--answer
+       callback `((selection . ,(nth (seq-position names name) options)))))))
+
+(defun gecko-host--login-ask (data callback)
+  "Ask what Gecko's login manager asks in the prompt DATA, for CALLBACK."
+  (let ((origin (gethash "origin" data))
+        (use-dialog-box nil))
+    (gecko-host--answer
+     callback
+     (condition-case nil
+         (if (equal (gethash "type" data) "Emacs:Login:Choose")
+             (let ((names (gecko-host--login-names
+                           (seq-map (lambda (name)
+                                      (let ((login (make-hash-table :test 'equal)))
+                                        (puthash "username" name login)
+                                        login))
+                                    (gethash "usernames" data)))))
+               `((index . ,(seq-position
+                            names
+                            (completing-read
+                             (format "Change whose password for %s: " origin)
+                             names nil t)))))
+           (let ((name (gethash "username" data)))
+             (pcase (car (read-multiple-choice
+                          (format (if (eq (gethash "change" data) t)
+                                      "Update the password of %s for %s?"
+                                    "Save the password of %s for %s?")
+                                  (if (equal name "") "no username" name)
+                                  origin)
+                          '((?y "yes") (?n "not now")
+                            (?v "never" "Never ask for this site"))))
+               (?y '((save . t)))
+               (?v '((never . t)))
+               (_ :null))))
+       (quit :null)))))
+
 (defun gecko-host--extension-request (event data what &optional done)
   "Ask Gecko's extension manager for EVENT with DATA, doing WHAT.
 DONE gets the answer if it succeeds; otherwise say why WHAT failed."
@@ -1819,6 +1909,13 @@ MESSAGE is the whole message."
      (run-at-time 0 nil #'gecko-host--extension-ask event data
                   (gethash "cb" message)))
     ("Emacs:Account" (gecko-host--account-changed data))
+    ("GeckoView:Prompt"
+     (with-current-buffer page
+       (gecko-host--prompt (gethash "prompt" data) (gethash "cb" message))))
+    ("GeckoView:Prompt:Dismiss"
+     (with-current-buffer page
+       (when (equal (gethash "id" data) (car gecko-host--logins))
+         (setq gecko-host--logins nil))))
     ((or "GeckoView:WebExtension:OnInstalled"
          "GeckoView:WebExtension:OnUninstalled"
          "GeckoView:WebExtension:OnEnabled"
