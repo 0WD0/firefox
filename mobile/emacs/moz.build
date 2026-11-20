@@ -6,5 +6,6 @@
 DIRS += [
     "../shared",
     "app",
+    "branding/locales",
     "host",
 ]

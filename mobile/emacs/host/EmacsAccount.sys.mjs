@@ -20,8 +20,9 @@
  *       Disconnects the account; what was synced stays.
  * Gecko to host, on the runtime's dispatcher:
  *   Emacs:Account state
- *       Whenever it changes.  STATE is {status, email, syncing, lastSync,
- *       engines, problem}: STATUS is "not_configured", "signed_in",
+ *       Whenever it changes.  STATE is {status, email, device, syncing,
+ *       lastSync, engines, problem}: DEVICE is the name the account's other
+ *       devices see this one by, STATUS is "not_configured", "signed_in",
  *       "not_verified" or "login_failed", LASTSYNC is in milliseconds since
  *       the epoch or absent, ENGINES the names of what syncs, PROBLEM Sync's
  *       codes for what failed the last time, if anything did.
@@ -78,7 +79,12 @@ export class EmacsAccount {
 
   #state() {
     const { status, email, syncing, lastSync } = lazy.UIState.get();
-    const state = { status, syncing: !!syncing, engines: [] };
+    const state = {
+      status,
+      syncing: !!syncing,
+      engines: [],
+      device: lazy.getFxAccountsSingleton().device.getLocalName(),
+    };
     if (email) {
       state.email = email;
     }
