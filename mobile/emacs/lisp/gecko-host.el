@@ -1,21 +1,24 @@
-;;; host.el --- stand-in host inside Emacs  -*- lexical-binding: t -*-
+;;; gecko-host.el --- Gecko's pages in Emacs windows  -*- lexical-binding: t -*-
 
 ;; This Source Code Form is subject to the terms of the Mozilla Public
 ;; License, v. 2.0. If a copy of the MPL was not distributed with this
 ;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "32.0") (evil "1.15.0"))
+
 ;;; Commentary:
 
-;; The counterpart of host.py for an Emacs whose Wayland backend can show
-;; views: start Gecko, and show each of its sessions, a page, over the
-;; windows of a buffer of its own.  `gecko-host-browse' shows a URL in a new
-;; page, starting `gecko-host-program' with the browser profile in
+;; The counterpart of tools/host.py for an Emacs whose Wayland backend
+;; can show views: start Gecko, and show each of its sessions, a page, over
+;; the windows of a buffer of its own.  `gecko-host-browse' shows a URL in
+;; a new page, starting `gecko-host-program' with the browser profile in
 ;; `gecko-host-profile-directory' the first time; killing a page's buffer
 ;; closes it, and Gecko stops with the last one.  Tests start a throwaway
 ;; Gecko:
 ;;
-;;     emacs -Q -L EVIL -l host.el \
-;;       --eval '(gecko-host-demo "OBJDIR/dist/bin/BINARY" "https://example.org")'
+;;     emacs -Q -L EVIL -l gecko-host.el \
+;;       --eval '(gecko-host-demo "OBJDIR/dist/bin/gecko-emacs" "https://example.org")'
 ;;
 ;; A page is as large as the window that shows it live, and draws nothing
 ;; while no window shows it.  The pointer over it is the page's without
@@ -102,10 +105,8 @@
   "Stand-in host for Gecko sessions."
   :group 'applications)
 
-(defcustom gecko-host-program
-  (expand-file-name "../../../obj-emacs/dist/bin/gecko-emacs"
-                    (file-name-directory (or load-file-name buffer-file-name)))
-  "The Gecko that `gecko-host-browse' starts: by default, this checkout's."
+(defcustom gecko-host-program "gecko-emacs"
+  "The Gecko `gecko-host-browse' starts, a file or a program on `exec-path'."
   :type 'file)
 
 (defcustom gecko-host-profile-directory (locate-user-emacs-file "gecko/")
@@ -117,7 +118,7 @@
     (userAgentOverride . :null) (userAgentMode . 0) (allowJavascript . t)
     (displayMode . 0) (viewportMode . 0) (useTrackingProtection . :false)
     (suspendMediaWhenInactive . :false))
-  "Session settings; see host.py for why none may be left out.")
+  "Session settings; see tools/host.py for why none may be left out.")
 
 (defconst gecko-host-modules
   '((GeckoViewContent . t) (GeckoViewNavigation . t) (GeckoViewProgress . t)
@@ -1535,7 +1536,9 @@ the page."
 
 (defun gecko-host--start (binary profile)
   "Start the Gecko BINARY with the browser profile in PROFILE, or a throwaway one."
-  (let* ((directory (make-temp-file "gecko-host-" t))
+  (let* ((program (or (executable-find binary)
+                      (user-error "No Gecko at %s" binary)))
+         (directory (make-temp-file "gecko-host-" t))
          (control (expand-file-name "host.sock" directory))
          (frames (expand-file-name "frames.sock" directory))
          (profile (or profile (expand-file-name "profile" directory))))
@@ -1556,7 +1559,7 @@ the page."
              ,(concat "EMACS_GECKO_FRAMES=" frames)
              "MOZ_HEADLESS=1" ,@process-environment)))
       (push (make-process :name "gecko" :buffer "*gecko-output*" :noquery t
-                          :command (list (expand-file-name binary)
+                          :command (list program
                                          "--profile" (expand-file-name profile)
                                          "--no-remote")
                           :sentinel #'gecko-host--exited)
@@ -1603,4 +1606,5 @@ arguments of `browse-url-browser-function'."
       (gecko-host--start gecko-host-program gecko-host-profile-directory))
     (gecko-host--new-page 'foreground nil `((uri . ,url) (flags . 0)))))
 
-;;; host.el ends here
+(provide 'gecko-host)
+;;; gecko-host.el ends here

@@ -7,9 +7,9 @@
 
 The frames come from the stand-in producer, or from Gecko driven by
 ../host.py.  With "emacs", the Emacs binary EMACS is the host instead of the
-viewer and runs ../host.el with Evil on, finding Evil in the directories of
-HOST_LOAD_PATH (colon-separated); it evaluates ELISP once the page had time
-to load, and the screenshot is taken after that.  GECKO_* environment variables
+viewer and runs ../../lisp/gecko-host.el with Evil on, finding Evil in the
+directories of HOST_LOAD_PATH (colon-separated); it evaluates ELISP once the
+page had time to load, and the screenshot is taken after that.  GECKO_* environment variables
 reach Gecko with the prefix stripped.  Leaves niri.log, viewer.log,
 producer.log and shot-N.png in OUTDIR.  The nested niri opens a window on the
 desktop while this runs; the keyboard focus goes back to the window that had
@@ -27,7 +27,7 @@ VIEWER = f"{HERE}/build/viewer"
 PRODUCER = f"{HERE}/build/producer"
 TOUCH = f"{HERE}/build/touch.so"
 HOST = f"{HERE}/../host.py"
-HOST_EL = f"{HERE}/../host.el"
+HOST_EL = f"{HERE}/../../lisp/gecko-host.el"
 GECKO = f"{HERE}/../../../../obj-emacs/dist/bin/gecko-emacs"
 
 CONFIG = """
