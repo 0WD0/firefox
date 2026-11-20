@@ -167,6 +167,14 @@ The Emacs frame is taken to be in the corner of the output."
      (((> (input-test--page "scroll") 1000) . t)))
     ((input-test--feed ?g ?g)
      (((input-test--page "scroll") . 0)))
+    ;; Evil's other scrolling by lines does the same, and its commands for
+    ;; text do nothing.
+    ((input-test--feed ?\C-e)
+     (((= (input-test--page "scroll") input-test--line) . t)))
+    ((input-test--feed ?\C-y ?w ?x ?$ ?d ?d ?z ?t ?p)
+     (((input-test--page "scroll") . 0) ((input-test--page "taken") . "j")
+      ((input-test--state) . motion)
+      ((with-current-buffer (input-test--buffer) (buffer-size)) . 1)))
     ((progn (input-test--move 300 200)
             (input-test--wlrctl 'pointer 'scroll 100 0))
      (((input-test--page "scroll") . 100)))
@@ -216,6 +224,15 @@ The Emacs frame is taken to be in the corner of the output."
       ((input-test--page "selection") . "b")))
     ((input-test--feed ?y ?i ?w)
      (((current-kill 0) . "beta")))
+    ;; Y copies the line, and what the page's text has no like of does
+    ;; nothing, to the buffer as to the page.
+    ((progn (kill-new "") (input-test--feed ?Y))
+     (((current-kill 0) . "alpha beta gamma delta")
+      ((input-test--page "selection") . "a")))
+    ((input-test--feed ?w ?x ?d ?d ?f ?g ?p ?u ?g ?$ ?g ?0 ?w)
+     (((input-test--page "selection") . "b")
+      ((with-current-buffer (input-test--buffer) (buffer-size)) . 1)
+      ((input-test--state) . normal)))
     ((input-test--feed ?$ ?y ?b)
      (((current-kill 0) . "delt")))
     ((input-test--feed ?y ?y)

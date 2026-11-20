@@ -833,6 +833,12 @@ times, or the text object typed next."
             (t (user-error "Not a motion in a page"))))
     (gecko-host--copy)))
 
+(defun gecko-host-yank-line ()
+  "Copy the line of the page's text that the caret is on."
+  (interactive)
+  (gecko-host--object "line")
+  (gecko-host--copy))
+
 (defun gecko-host-yank ()
   "Put the text selected in the page in the kill ring."
   (interactive)
@@ -993,6 +999,91 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
       (pop-to-buffer-same-window page)
     (gecko-host--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0)))))
 
+(defconst gecko-host--ignored-commands
+  '(;; Changes to text: the buffer's one character is not the page's.
+    evil-change evil-change-line evil-substitute evil-change-whole-line
+    evil-delete evil-delete-line evil-delete-char evil-delete-backward-char
+    evil-replace evil-replace-state evil-enter-replace-state
+    evil-insert-resume evil-insert-0-line
+    evil-open-below evil-open-above
+    evil-paste-after evil-paste-before
+    evil-paste-after-cursor-after evil-paste-before-cursor-after
+    evil-paste-pop evil-paste-pop-next
+    evil-join evil-join-whitespace evil-indent evil-undo evil-redo
+    evil-shift-left evil-shift-right evil-invert-char evil-invert-case
+    evil-downcase evil-upcase evil-rot13 evil-fill evil-fill-and-move
+    evil-ex-repeat-substitute evil-ex-repeat-global-substitute
+    evil-repeat evil-repeat-pop evil-repeat-pop-next evil-shell-command
+    ispell-word
+    evil-toggle-fold evil-open-fold evil-open-fold-rec evil-close-fold
+    evil-open-folds evil-close-folds
+    ;; The page's selection is one run of text, and browsing has none; the
+    ;; states that have one map these again.
+    evil-yank evil-yank-line evil-visual-block evil-visual-restore
+    evil-visual-exchange-corners
+    ;; Motions the page's caret has no like of, or browsing has no caret
+    ;; for; the states that have one map those it can do again.
+    evil-forward-word-begin evil-forward-WORD-begin
+    evil-forward-word-end evil-forward-WORD-end
+    evil-backward-word-begin evil-backward-WORD-begin
+    evil-backward-word-end evil-backward-WORD-end
+    evil-find-char evil-find-char-backward
+    evil-find-char-to evil-find-char-to-backward
+    evil-repeat-find-char evil-repeat-find-char-reverse
+    evil-end-of-line evil-beginning-of-line evil-first-non-blank
+    evil-beginning-of-visual-line evil-end-of-visual-line
+    evil-first-non-blank-of-visual-line evil-last-non-blank
+    evil-middle-of-visual-line evil-percentage-of-line
+    evil-goto-char evil-goto-column
+    evil-forward-paragraph evil-backward-paragraph
+    evil-forward-sentence-begin evil-backward-sentence-begin
+    evil-forward-section-begin evil-forward-section-end
+    evil-backward-section-begin evil-backward-section-end
+    evil-next-close-paren evil-previous-open-paren
+    evil-next-close-brace evil-previous-open-brace evil-jump-item
+    evil-next-line-first-non-blank evil-next-line-1-first-non-blank
+    evil-previous-line-first-non-blank
+    evil-window-top evil-window-middle evil-window-bottom
+    evil-goto-mark evil-goto-mark-line evil-set-marker
+    evil-next-mark evil-next-mark-line
+    evil-previous-mark evil-previous-mark-line
+    evil-goto-last-change evil-goto-last-change-reverse
+    evil-next-flyspell-error evil-prev-flyspell-error
+    evil-lookup evil-goto-definition evil-jump-to-tag
+    evil-next-match evil-previous-match
+    evil-search-word-forward evil-ex-search-word-forward
+    evil-search-word-backward evil-ex-search-word-backward
+    evil-search-unbounded-word-forward evil-ex-search-unbounded-word-forward
+    evil-search-unbounded-word-backward evil-ex-search-unbounded-word-backward
+    ;; Scrolling that puts a line of text somewhere.
+    evil-scroll-left evil-scroll-right
+    evil-scroll-start-column evil-scroll-end-column
+    evil-scroll-top-line-to-bottom evil-scroll-bottom-line-to-top
+    evil-scroll-line-to-top evil-scroll-line-to-top-first-non-blank
+    evil-scroll-line-to-center evil-scroll-line-to-center-first-non-blank
+    evil-scroll-line-to-bottom evil-scroll-line-to-bottom-first-non-blank
+    ;; Text objects of source text.
+    evil-inner-word evil-inner-WORD evil-a-word evil-a-WORD
+    evil-inner-symbol evil-a-symbol
+    evil-inner-sentence evil-a-sentence
+    evil-inner-paragraph evil-a-paragraph
+    evil-inner-double-quote evil-a-double-quote
+    evil-inner-single-quote evil-a-single-quote
+    evil-inner-back-quote evil-a-back-quote
+    evil-inner-paren evil-a-paren evil-inner-bracket evil-a-bracket
+    evil-inner-curly evil-a-curly evil-inner-angle evil-an-angle
+    evil-inner-tag evil-a-tag)
+  "Evil commands that mean nothing in a page as it is browsed.
+They would act on the buffer's one character; as in video.el, they are
+remapped as one policy.  Normal and visual state map again what the
+page's caret and selection can do.")
+
+;; Motion state's map is what normal and visual state fall back to, so
+;; what is ignored here is ignored in them too, unless they say otherwise.
+(dolist (command gecko-host--ignored-commands)
+  (evil-define-key* 'motion gecko-host-mode-map
+    (vector 'remap command) #'ignore))
+
 ;; Browsing has no state of Evil's to return to but motion state, whose
 ;; map lacks these keys of normal state.
 (evil-define-key* 'motion gecko-host-mode-map
@@ -1001,13 +1092,21 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
   "a" #'gecko-host-insert
   "I" #'gecko-host-insert
   "A" #'gecko-host-insert
-  [remap evil-visual-char] #'gecko-host-visual)
+  [remap evil-visual-char] #'gecko-host-visual
+  ;; Evil's scrolling that a page has the like of.
+  [remap evil-scroll-line-down] (gecko-host--scrolling 'line 1)
+  [remap evil-scroll-line-up] (gecko-host--scrolling 'line -1)
+  [remap evil-next-visual-line] (gecko-host--scrolling 'line 1)
+  [remap evil-previous-visual-line] (gecko-host--scrolling 'line -1)
+  [remap evil-scroll-column-right] (gecko-host--scrolling 'character 1)
+  [remap evil-scroll-column-left] (gecko-host--scrolling 'character -1))
 
 (evil-define-key* 'insert gecko-host-mode-map
   [remap evil-normal-state] #'evil-motion-state)
 
 ;; Evil's motions move the page's caret in normal state, and its selection
-;; in visual state.
+;; in visual state; operator state reads them for normal state, and looks
+;; in motion state's map before normal state's.
 (let ((motions
        `(([remap evil-forward-char] ,(gecko-host--moving "character" 1))
          ([remap evil-backward-char] ,(gecko-host--moving "character" -1))
@@ -1024,23 +1123,33 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
          ([remap evil-end-of-line] ,(gecko-host--moving "lineEdge" 1))
          ([remap evil-beginning-of-line] ,(gecko-host--moving "lineEdge" -1))
          ([remap evil-first-non-blank] ,(gecko-host--moving "lineEdge" -1))
+         ;; The page's lines are the ones it shows.
+         ([remap evil-end-of-visual-line] ,(gecko-host--moving "lineEdge" 1))
+         ([remap evil-last-non-blank] ,(gecko-host--moving "lineEdge" 1))
+         ([remap evil-beginning-of-visual-line]
+          ,(gecko-host--moving "lineEdge" -1))
+         ([remap evil-first-non-blank-of-visual-line]
+          ,(gecko-host--moving "lineEdge" -1))
          ([remap evil-forward-paragraph] ,(gecko-host--moving "paragraph" 1))
          ([remap evil-backward-paragraph] ,(gecko-host--moving "paragraph" -1))
          ([remap evil-scroll-page-down] ,(gecko-host--moving "page" 1))
          ([remap evil-scroll-page-up] ,(gecko-host--moving "page" -1))
          ([remap evil-goto-line] ,(gecko-host--moving "whole" 1))
          ([remap evil-goto-first-line] ,(gecko-host--moving "whole" -1)))))
-  (dolist (state '(normal visual))
+  (dolist (state '(normal visual operator))
     (pcase-dolist (`(,key ,command) motions)
       (evil-define-key* state gecko-host-mode-map key command))))
 
 (evil-define-key* 'normal gecko-host-mode-map
   [remap evil-force-normal-state] #'evil-motion-state
-  [remap evil-yank] #'gecko-host-yank-motion)
+  [remap evil-yank] #'gecko-host-yank-motion
+  [remap evil-yank-line] #'gecko-host-yank-line)
 
 (evil-define-key* 'visual gecko-host-mode-map
   [remap evil-yank] #'gecko-host-yank
-  [remap exchange-point-and-mark] #'gecko-host-exchange)
+  [remap evil-yank-line] #'gecko-host-yank
+  [remap exchange-point-and-mark] #'gecko-host-exchange
+  [remap evil-visual-exchange-corners] #'gecko-host-exchange)
 
 ;; Evil's text objects, where the page has the like.
 (evil-define-key* '(operator visual) gecko-host-mode-map
@@ -1048,6 +1157,8 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
   [remap evil-inner-WORD] #'gecko-host-inner-word
   [remap evil-a-word] #'gecko-host-a-word
   [remap evil-a-WORD] #'gecko-host-a-word
+  [remap evil-inner-symbol] #'gecko-host-inner-word
+  [remap evil-a-symbol] #'gecko-host-a-word
   [remap evil-inner-paragraph] #'gecko-host-paragraph
   [remap evil-a-paragraph] #'gecko-host-paragraph
   [remap evil-line] #'gecko-host-line
