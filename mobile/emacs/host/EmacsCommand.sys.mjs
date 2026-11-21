@@ -47,6 +47,9 @@
  *       Focuses the text field used last, or else the first one in view.
  *   blur
  *       Takes the focus off what has it.
+ *   logins -> [{guid, username, origin}], fillLogin {guid}
+ *       The saved logins that go with the field used last, and filling one
+ *       into its form.
  *   hints {chars} -> count
  *       Labels what can be clicked in view with strings of CHARS.
  *   hintsFilter {typed}, hintsPick {label, where?} -> field?, hintsClear
@@ -59,6 +62,13 @@
  * event Emacs:Selection {on} of the session: after the left button goes up
  * outside a field, whether text is selected.
  */
+
+const lazy = {};
+ChromeUtils.defineESModuleGetters(lazy, {
+  ContentDOMReference: "resource://gre/modules/ContentDOMReference.sys.mjs",
+  LoginHelper: "resource://gre/modules/LoginHelper.sys.mjs",
+  LoginManagerParent: "resource://gre/modules/LoginManagerParent.sys.mjs",
+});
 
 const FIELDS =
   "input:not([type]), input[type=text], input[type=search], " +
@@ -198,6 +208,19 @@ export class EmacsCommandChild extends JSWindowActorChild {
         return null;
       case "focusField":
         return this.#focusField();
+      case "loginField": {
+        const field = window.document.activeElement?.matches(FIELDS)
+          ? window.document.activeElement
+          : this.#lastField?.get();
+        return (
+          field && {
+            field: lazy.ContentDOMReference.get(field),
+            origin: lazy.LoginHelper.getLoginOrigin(
+              field.ownerDocument.documentURI
+            ),
+          }
+        );
+      }
       case "blur":
         window.document.activeElement?.blur();
         return null;
@@ -818,6 +841,46 @@ export class EmacsCommandChild extends JSWindowActorChild {
 }
 
 export class EmacsCommandParent extends JSWindowActorParent {
+  // The operations of the host that are done here, not in the page.
+  ops = {
+    // The saved logins that go with the field used last, without their
+    // passwords.
+    logins: async () => {
+      const place = await this.sendQuery("loginField");
+      if (!place) {
+        return [];
+      }
+      const logins = await lazy.LoginManagerParent.searchAndDedupeLogins(
+        place.origin,
+        {
+          acceptDifferentSubdomains:
+            lazy.LoginHelper.includeOtherSubdomainsInLookup,
+          ignoreActionAndRealm: true,
+        }
+      );
+      return logins.map(({ guid, username, origin }) => ({
+        guid,
+        username,
+        origin,
+      }));
+    },
+    // Fills the login GUID into the form of the field used last, as the
+    // choice of it among Gecko's suggestions does.
+    fillLogin: async ({ guid }) => {
+      const place = await this.sendQuery("loginField");
+      const [login] = await Services.logins.searchLoginsAsync({ guid });
+      await this.browsingContext.currentWindowGlobal
+        .getActor("LoginManager")
+        .fillForm({
+          browser: this.browsingContext.top.embedderElement,
+          loginFormOrigin: place.origin,
+          login,
+          inputElementIdentifier: place.field,
+          style: "login",
+        });
+    },
+  };
+
   receiveMessage({ data }) {
     // The dispatcher of the session's window speaks for it.
     this.browsingContext.top.embedderElement?.ownerDocument.defaultView.WindowEventDispatcher.sendRequest(
