@@ -57,7 +57,11 @@
     ("notify, not asked again" . ,(lambda () (permission-test--click 25 nil)))
     ("where, blocked" . ,(lambda () (permission-test--click 65 "b")))
     ("media" . ,(lambda () (permission-test--click 105 "a")))
-    ("clipboard" . ,(lambda () (permission-test--click 145 "y")))
+    ;; The page reads what Emacs would yank, and what it copies Emacs has.
+    ("clipboard" . ,(lambda ()
+                      (kill-new "from Emacs")
+                      (permission-test--click 145 "y")))
+    ("copy" . ,(lambda () (permission-test--click 185 nil)))
     ("forget" . ,(lambda ()
                    (with-current-buffer (permission-test--buffer)
                      (gecko-host-forget-permissions))))
@@ -72,7 +76,7 @@
      1.5 nil
      (lambda ()
        (push (list name (reverse permission-test--asked)
-                   (buffer-name (permission-test--buffer)))
+                   (buffer-name (permission-test--buffer)) (car kill-ring))
              permission-test--results)
        (setq permission-test--asked nil)
        (with-temp-file permission-test-out
