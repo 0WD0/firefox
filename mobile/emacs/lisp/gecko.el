@@ -1105,8 +1105,10 @@ MESSAGE is the whole message."
              (gecko--rename)))
 (gecko--on "GeckoView:LocationChange"
            (lambda (_event data _message)
-             (setq gecko--url (gethash "uri" data))
-             (gecko--rename)))
+             ;; A frame in the page goes to addresses of its own.
+             (when (eq (gethash "isTopLevel" data) t)
+               (setq gecko--url (gethash "uri" data))
+               (gecko--rename))))
 ;; Gecko loads it.
 (gecko--on "GeckoView:OnLoadRequest"
            (lambda (_event _data message) (gecko--reply message :false)))
