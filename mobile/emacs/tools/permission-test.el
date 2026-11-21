@@ -51,6 +51,11 @@
       (apply #'call-process "wlrctl" nil nil nil "pointer"
              (mapcar (lambda (argument) (format "%s" argument)) arguments)))))
 
+(defun permission-test--shell (command)
+  "Run COMMAND, where each %s is the name of the test's files without suffix."
+  (start-process-shell-command
+   "shell" nil (string-replace "%s" permission-test-out command)))
+
 (defvar permission-test--steps
   `(("notify, not now" . ,(lambda () (permission-test--click 25 "n")))
     ("notify, allowed" . ,(lambda () (permission-test--click 25 "a")))
@@ -62,6 +67,46 @@
                       (kill-new "from Emacs")
                       (permission-test--click 145 "y")))
     ("copy" . ,(lambda () (permission-test--click 185 nil)))
+    ;; An image the page copies is in the clipboard for other programs,
+    ;; and the page reads and pastes the image another program copied.
+    ("copy image" . ,(lambda () (permission-test--click 225 nil)))
+    ("image for others"
+     . ,(lambda ()
+          (make-process
+           :name "wl-paste"
+           :command `("sh" "-c" ,(format "wl-paste -t image/png > %s.png"
+                                         permission-test-out))
+           :sentinel
+           (lambda (&rest _)
+             (push (with-temp-buffer
+                     (set-buffer-multibyte nil)
+                     (insert-file-contents-literally
+                      (concat permission-test-out ".png"))
+                     (buffer-substring 2 5))
+                   permission-test--asked)))))
+    ("image of others"
+     . ,(lambda ()
+          (permission-test--shell "wl-copy -t image/png < %s.png")))
+    ("read image" . ,(lambda () (permission-test--click 265 "y")))
+    ("paste image" . ,(lambda ()
+                        (with-current-buffer (permission-test--buffer)
+                          (gecko-host-attach-clipboard))))
+    ;; From the copy of a field too, and images of other kinds and files.
+    ("field" . ,(lambda ()
+                  (permission-test--shell
+                   "magick %s.png %s.jpg; wl-copy -t image/jpeg < %s.jpg")
+                  (permission-test--click 300 nil)))
+    ("paste jpeg in field"
+     . ,(lambda ()
+          (with-current-buffer gecko-host--field-buffer
+            (push gecko-host--generation permission-test--asked)
+            (gecko-host-attach-clipboard))))
+    ("file" . ,(lambda ()
+                 (permission-test--shell
+                  "echo file://%s.jpg | wl-copy -t text/uri-list")))
+    ("paste file" . ,(lambda ()
+                       (with-current-buffer (permission-test--buffer)
+                         (gecko-host-attach-clipboard))))
     ("forget" . ,(lambda ()
                    (with-current-buffer (permission-test--buffer)
                      (gecko-host-forget-permissions))))

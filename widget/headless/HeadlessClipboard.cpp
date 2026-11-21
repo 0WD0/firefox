@@ -102,12 +102,11 @@ HeadlessClipboard::SetNativeClipboardData(nsITransferable* aTransferable,
     isText ? clipboard->SetText(utf16string) : clipboard->SetHTML(utf16string);
   }
 
-  // The embedder has the clipboard people use; it takes the text from here.
-  if (aWhichClipboard == kGlobalClipboard && clipboard->HasText()) {
+  // The embedder has the clipboard people use; it takes this from here.
+  if (aWhichClipboard == kGlobalClipboard) {
     if (nsCOMPtr<nsIObserverService> observers =
             services::GetObserverService()) {
-      observers->NotifyObservers(nullptr, "headless-clipboard-text",
-                                 PromiseFlatString(clipboard->GetText()).get());
+      observers->NotifyObservers(nullptr, "headless-clipboard-set", nullptr);
     }
   }
 

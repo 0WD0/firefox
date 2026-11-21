@@ -11,14 +11,17 @@
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}   cb asks for a reply
  *   {t:"reply", cb, ok, data}                       answers a host event
  *   {t:"opened", id, view}                          the session's window exists
- *   {t:"clipboard", text}                           a page copied TEXT
+ *   {t:"clipboard", text?, png?}                    a page copied TEXT, or
+ *                                                   an image, PNG in base 64
  * Host to Gecko:
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}
  *   {t:"reply", cb, ok, data}
  *   {t:"open", id, width, height, initData, private?}
  *   {t:"resize", id, width, height}
  *   {t:"close", id}
- *   {t:"clipboard", text}                           what pages read as copied
+ *   {t:"clipboard", text?, image?, type?, files?}   what pages read as copied:
+ *                                                   TEXT, an IMAGE of the MIME
+ *                                                   TYPE in base 64, or FILES
  *   {t:"page", id, op, cb?, ...}                    an operation in the page,
  *                                                   see EmacsCommand.sys.mjs
  *
@@ -62,8 +65,8 @@ export class EmacsHostChannel {
   // True while a host event is being handed to Gecko, so that one nobody
   // listens for is reported back instead of echoed to the host.
   #injecting = false;
-  // The text the clipboard got last, from a page or from the host.
-  #clipboard = null;
+  // True while the host's clipboard is put into Gecko's.
+  #copying = false;
 
   observe() {
     const path = Services.env.get("EMACS_GECKO_SOCKET");
@@ -96,12 +99,12 @@ export class EmacsHostChannel {
       this.#toHost(dispatcher, event, data, callback);
     // What pages copy is the host's to keep; Gecko's clipboard is its own
     // memory.
-    Services.obs.addObserver((subject, topic, text) => {
-      if (text != this.#clipboard) {
-        this.#clipboard = text;
-        this.#send({ t: "clipboard", text });
+    Services.obs.addObserver(() => {
+      if (!this.#copying) {
+        // Once the clipboard has all of it.
+        Services.tm.dispatchToMainThread(() => this.#copied());
       }
-    }, "headless-clipboard-text");
+    }, "headless-clipboard-set");
     // The child takes orders from here and says only whether the mouse
     // selected text, so web pages may have it.
     ChromeUtils.registerWindowActor("EmacsCommand", {
@@ -151,6 +154,87 @@ export class EmacsHostChannel {
   #send(message) {
     this.#output.writeString(JSON.stringify(message) + "\n");
     this.#output.flush();
+  }
+
+  // Tells the host what a page copied.
+  #copied() {
+    const message = { t: "clipboard" };
+    for (const [name, flavor] of [["text", "text/plain"], ["png", "image/png"]]) {
+      const transferable = Cc[
+        "@mozilla.org/widget/transferable;1"
+      ].createInstance(Ci.nsITransferable);
+      transferable.init(null);
+      transferable.addDataFlavor(flavor);
+      const data = {};
+      try {
+        Services.clipboard.getData(
+          transferable,
+          Ci.nsIClipboard.kGlobalClipboard
+        );
+        transferable.getTransferData(flavor, data);
+      } catch {
+        continue;
+      }
+      if (data.value instanceof Ci.nsISupportsString) {
+        message[name] = data.value.data;
+      } else if (data.value instanceof Ci.nsIInputStream) {
+        message[name] = btoa(
+          lazy.NetUtil.readInputStreamToString(
+            data.value,
+            data.value.available()
+          )
+        );
+      }
+    }
+    if ("text" in message || "png" in message) {
+      this.#send(message);
+    }
+  }
+
+  // Makes Gecko's clipboard what the host has, for pages to read.
+  #copy({ text, image, type, files }) {
+    const transferable = Cc["@mozilla.org/widget/transferable;1"].createInstance(
+      Ci.nsITransferable
+    );
+    transferable.init(null);
+    const add = (flavor, data) => {
+      transferable.addDataFlavor(flavor);
+      transferable.setTransferData(flavor, data);
+    };
+    if (text !== undefined) {
+      const string = Cc["@mozilla.org/supports-string;1"].createInstance(
+        Ci.nsISupportsString
+      );
+      string.data = text;
+      add("text/plain", string);
+    }
+    if (image !== undefined) {
+      const bytes = Uint8Array.from(atob(image), character =>
+        character.charCodeAt(0)
+      );
+      add(
+        "application/x-moz-nativeimage",
+        Cc["@mozilla.org/image/tools;1"]
+          .getService(Ci.imgITools)
+          .decodeImageFromArrayBuffer(bytes.buffer, type)
+      );
+    }
+    // A clipboard of Gecko's has one file.
+    if (files?.length) {
+      const file = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
+      file.initWithPath(files[0]);
+      add("application/x-moz-file", file);
+    }
+    this.#copying = true;
+    try {
+      Services.clipboard.setData(
+        transferable,
+        null,
+        Ci.nsIClipboard.kGlobalClipboard
+      );
+    } finally {
+      this.#copying = false;
+    }
   }
 
   #toHost(dispatcher, event, data, callback) {
@@ -246,10 +330,7 @@ export class EmacsHostChannel {
         break;
       }
       case "clipboard":
-        this.#clipboard = message.text;
-        Cc["@mozilla.org/widget/clipboardhelper;1"]
-          .getService(Ci.nsIClipboardHelper)
-          .copyString(message.text);
+        this.#copy(message);
         break;
       case "resize":
         this.#windows
