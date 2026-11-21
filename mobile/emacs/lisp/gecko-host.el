@@ -102,6 +102,7 @@
 
 (require 'cl-lib)
 (require 'delsel)
+(require 'dnd)
 (require 'subr-x)
 (require 'url-parse)
 (require 'evil)
@@ -300,6 +301,57 @@ See EmacsCommand.sys.mjs for the operations."
   "Carry out the Gecko COMMAND, such as \"cmd_selectAll\", COUNT times.
 It acts where the page's own keys would."
   (gecko-host--page "command" `((command . ,command) (count . ,(or count 1)))))
+
+;; Gecko's clipboard is its own memory.  What pages copy comes from there
+;; to the kill ring, or to the clipboard if it is an image, and what Emacs
+;; has goes there when a page is to read it.
+
+(defun gecko-host--selection-image (_selection _type value)
+  "Convert VALUE, an image a page copied, to what other programs take."
+  (and (eq (car-safe value) 'image/png) value))
+
+(add-to-list 'selection-converter-alist
+             '(image/png . gecko-host--selection-image))
+
+(defun gecko-host--clipboard ()
+  "Return what the clipboard has for a page, as fields of a message.
+That is its files, or else its image, or else the text `yank' inserts:
+the files and the image are what a page takes as attachments."
+  (let* ((targets (append (gui-get-selection 'CLIPBOARD 'TARGETS) nil))
+         (get (lambda (type)
+                (and (memq type targets)
+                     (let ((value (gui-get-selection 'CLIPBOARD type)))
+                       (and (stringp value) (not (string-empty-p value))
+                            value)))))
+         (files (seq-filter
+                 #'file-regular-p
+                 (delq nil (mapcar
+                            (lambda (uri)
+                              (and (string-prefix-p "file:" uri)
+                                   (dnd-get-local-file-name uri)))
+                            (split-string (or (funcall get 'text/uri-list) "")
+                                          "[\r\n\0]+" t))))))
+    (cond
+     (files `((files . ,(vconcat (mapcar #'expand-file-name files)))))
+     ((seq-some (lambda (type)
+                  (when-let* ((bytes (funcall get type)))
+                    `((image . ,(base64-encode-string bytes t))
+                      (type . ,(symbol-name type)))))
+                '(image/png image/jpeg image/webp image/gif image/bmp)))
+     (t `((text . ,(or (ignore-errors (current-kill 0 t)) "")))))))
+
+(defun gecko-host--send-clipboard ()
+  "Make Gecko's clipboard what Emacs's is, for the page to read."
+  (gecko-host--send `((t . "clipboard") ,@(gecko-host--clipboard))))
+
+(defun gecko-host-attach-clipboard ()
+  "Have the page paste the clipboard as it would on its own key for that.
+The page takes what it can use: the files or the image in the clipboard
+as attachments where it has a place for them, text into its field.  The
+commands that yank only ever insert text."
+  (interactive)
+  (gecko-host--send-clipboard)
+  (gecko-host-command "cmd_paste"))
 
 (defun gecko-host-scroll (unit count)
   "Scroll the page COUNT UNITs, backward when COUNT is negative.
@@ -1173,9 +1225,13 @@ page's caret and selection can do.")
                           'next-button #'gecko-host-next-button
                           'previous-button #'gecko-host-previous-button
                           'copy-link #'gecko-host-copy-link
+                          'attach-clipboard #'gecko-host-attach-clipboard
                           'history-older #'gecko-host-back
                           'history-newer #'gecko-host-forward)
-  (appkit-bindings-enable-evil 'gecko-host-mode-map))
+  (appkit-bindings-enable-evil 'gecko-host-mode-map)
+  (appkit-bindings-define 'gecko-host-field-mode-map 'input
+                          'attach-clipboard #'gecko-host-attach-clipboard)
+  (appkit-bindings-enable-evil 'gecko-host-field-mode-map))
 
 ;;;; What the page does
 
@@ -2195,7 +2251,12 @@ for; elsewhere it goes in front.")
                gecko-host--active 'unknown
                gecko-host--focused 'unknown))
        (gecko-host--place))
-      ("clipboard" (kill-new (gethash "text" message)))
+      ("clipboard"
+       ;; An image is no text to yank; it only goes to the clipboard.
+       (if-let* ((png (gethash "png" message)))
+           (gui-backend-set-selection
+            'CLIPBOARD (cons 'image/png (base64-decode-string png)))
+         (kill-new (gethash "text" message))))
       ("reply"
        (let* ((number (gethash "cb" message))
               (function (gethash number gecko-host--callbacks)))
@@ -2283,11 +2344,7 @@ MESSAGE is the whole message."
                                  (gecko-host--site)))
                ;; Gecko's clipboard is its own; it reads what Emacs would
                ;; yank.
-               (progn
-                 (gecko-host--send
-                  `((t . "clipboard")
-                    (text . ,(or (ignore-errors (current-kill 0 t)) ""))))
-                 t)))
+               (progn (gecko-host--send-clipboard) t)))
         (gethash "cb" message) :false)))
     ("GeckoView:DismissClipboardPermissionRequest"
      (with-current-buffer page (gecko-host--dismiss 'clipboard)))

@@ -70,3 +70,7 @@ pref("extensions.dataCollectionPermissions.enabled", true);
 pref("extensions.webextensions.early_background_wakeup_on_request", true);
 pref("extensions.update.enabled", true);
 pref("extensions.update.interval", 86400);
+
+// The clipboard is Gecko's own memory here, which keeps text and pictures
+// only; what was put there last has the rest, such as a file to paste.
+pref("widget.clipboard.use-cached-data.enabled", true);
