@@ -330,7 +330,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
    * page, and Emacs's selection begins with it, as Vim's does.  Where no
    * character shows there, at the end of a block or at the space a line
    * wraps at, the caret goes to the one before, as at the end of a line
-   * in Vim; FORWARD has it go on to the next instead, for a move by
+   * in Vim, unless the line is empty; FORWARD has it go on to the next instead, for a move by
    * characters to get past there, and only turn back where the text ends.
    */
   #caret(forward = false) {
@@ -338,6 +338,8 @@ export class EmacsCommandChild extends JSWindowActorChild {
     if (this.#mode != "caret" || !selection.rangeCount) {
       return;
     }
+    const { windowUtils } = this.contentWindow;
+    windowUtils.setDocumentCaretVisible(false);
     selection.collapseToStart();
     this.#place();
     for (const direction of [forward, !forward]) {
@@ -347,13 +349,28 @@ export class EmacsCommandChild extends JSWindowActorChild {
           // From the end of a line that wraps to the start of the next.
           selection.modify("extend", "forward", "character");
         }
+        const text = selection.toString();
         if (
-          /^[^\n]+$/.test(selection.toString()) &&
+          /^[^\n]+$/.test(text) &&
           selection.getRangeAt(0).getBoundingClientRect().width > 0
         ) {
           return;
         }
         selection.collapseToStart();
+        if (/^\n+$/.test(text)) {
+          // A line with nothing in it has the caret as well, on its end,
+          // and that shows as the page's own caret, there where the
+          // selection begins.
+          selection.modify("extend", "backward", "character");
+          const empty = !/[^\n]/.test(selection.toString());
+          selection.collapseToEnd();
+          if (empty) {
+            selection.modify("move", "forward", "character");
+            selection.modify("extend", "backward", "character");
+            windowUtils.setDocumentCaretVisible(true);
+            return;
+          }
+        }
         if (!this.#step(direction)) {
           break;
         }
@@ -607,14 +624,44 @@ export class EmacsCommandChild extends JSWindowActorChild {
   }
 
   /**
-   * The start of the text of the block after the caret's, or, backward, of
-   * the caret's own block, or of the one before if the caret is there.
+   * Where paragraphs start in the text NODE after its first: after empty
+   * lines, in text that keeps its lines, which is one block.
+   */
+  #paragraphs(node) {
+    if (
+      node.nodeType != node.TEXT_NODE ||
+      !/^(preserve|preserve-breaks|break-spaces)$/.test(
+        this.contentWindow.getComputedStyle(node.parentElement)
+          .whiteSpaceCollapse
+      )
+    ) {
+      return [];
+    }
+    return Array.from(
+      node.data.matchAll(/\n[^\S\n]*\n\s*(?=\S)/g),
+      match => match.index + match[0].length
+    );
+  }
+
+  /**
+   * The start of the text of the paragraph after the caret's, or, backward,
+   * of the caret's own, or of the one before if the caret is there.  A
+   * paragraph is a block, or what empty lines set apart in one that keeps
+   * its lines.
    */
   #paragraph(forward) {
     const window = this.contentWindow;
     const selection = window.getSelection();
     if (!selection.rangeCount) {
       return null;
+    }
+    const { focusNode, focusOffset } = selection;
+    const starts = this.#paragraphs(focusNode);
+    const inside = forward
+      ? starts.find(start => start > focusOffset)
+      : starts.findLast(start => start < focusOffset);
+    if (inside !== undefined) {
+      return [focusNode, inside];
     }
     const here = this.#block(selection.focusNode);
     const texts = window.document.createTreeWalker(
@@ -698,9 +745,21 @@ export class EmacsCommandChild extends JSWindowActorChild {
         controller.intraLineMove(true, true);
         return;
       case "paragraph": {
-        const block = this.#block(selection.focusNode);
-        if (block) {
-          selection.selectAllChildren(block);
+        const { focusNode: node, focusOffset: offset } = selection;
+        const block = this.#block(node);
+        if (!block) {
+          return;
+        }
+        selection.selectAllChildren(block);
+        const starts = this.#paragraphs(node);
+        const range = selection.getRangeAt(0);
+        const start = starts.findLast(at => at <= offset);
+        const next = starts.find(at => at > offset);
+        if (start !== undefined) {
+          range.setStart(node, start);
+        }
+        if (next !== undefined) {
+          range.setEnd(node, node.data.slice(0, next).trimEnd().length);
         }
       }
     }
