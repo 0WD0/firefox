@@ -20,6 +20,7 @@
 
 (defvar picture-test-out nil "The file the results go to.")
 (defvar picture-test--results nil)
+(defvar picture-test--last nil "The last page of a video.")
 
 (defun picture-test--buffer () (gethash "s1" gecko--pages))
 
@@ -120,7 +121,15 @@
     ((picture-test--toggle (picture-test--buffer))
      (((picture-test--state) . (t t))))
     ((picture-test--click 100 175)
-     (((picture-test--state) . nil)))))
+     (((picture-test--state) . nil)))
+    ;; So does the page of a video whose page is closed.
+    ((with-current-buffer (picture-test--buffer) (gecko-reload))
+     ())
+    ((picture-test--toggle (picture-test--buffer))
+     (((picture-test--state) . (t t))))
+    ((progn (setq picture-test--last (picture-test--video))
+            (kill-buffer (picture-test--buffer)))
+     (((buffer-live-p picture-test--last) . nil)))))
 
 (defun picture-test--step (steps expects)
   "Check EXPECTS of the step before, then do the first of STEPS."

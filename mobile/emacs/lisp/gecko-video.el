@@ -39,10 +39,16 @@ From the page of the video, go back to the page it is in."
                         (data . ,(make-hash-table))
                         (cb . ,gecko--last-callback))))))
 
+(defun gecko--end-video ()
+  "End the video of the current page that a page of its own shows."
+  (when (buffer-live-p gecko--video)
+    (kill-buffer gecko--video)))
+
 (defun gecko--show-video (token)
   "Make the page that shows the video of the current page; TOKEN places it."
-  (when (buffer-live-p gecko--video)
-    (kill-buffer gecko--video))
+  (gecko--end-video)
+  ;; The video goes with the page it is in.
+  (add-hook 'kill-buffer-hook #'gecko--end-video nil t)
   (let ((source (current-buffer))
         (video (generate-new-buffer "*gecko video*")))
     (setq gecko--video video)
@@ -160,9 +166,7 @@ From the page of the video, go back to the page it is in."
              (gecko--video-changed (gethash "name" data) (gethash "data" data))))
 ;; The video ended or left the page.
 (gecko--on "GeckoView:PictureInPicture:Close"
-           (lambda (&rest _)
-             (when (buffer-live-p gecko--video)
-               (kill-buffer gecko--video))))
+           (lambda (&rest _) (gecko--end-video)))
 (gecko--on '("GeckoView:PageTitleChanged" "GeckoView:LocationChange")
            (lambda (&rest _)
              (when (buffer-live-p gecko--video)
