@@ -7,7 +7,7 @@
 
 The frames come from the stand-in producer, or from Gecko driven by
 ../host.py.  With "emacs", the Emacs binary EMACS is the host instead of the
-viewer and runs ../../lisp/gecko-host.el with Evil on, finding Evil in the
+viewer and runs ../../lisp/gecko.el and its files with Evil on, finding Evil in the
 directories of HOST_LOAD_PATH (colon-separated); it evaluates ELISP once the
 page had time to load, and the screenshot is taken after that.  GECKO_* environment variables
 reach Gecko with the prefix stripped.  Leaves niri.log, viewer.log,
@@ -27,7 +27,7 @@ VIEWER = f"{HERE}/build/viewer"
 PRODUCER = f"{HERE}/build/producer"
 TOUCH = f"{HERE}/build/touch.so"
 HOST = f"{HERE}/../host.py"
-HOST_EL = f"{HERE}/../../lisp/gecko-host.el"
+HOST_LISP = f"{HERE}/../../lisp"
 GECKO = shutil.which("gecko-emacs")
 
 CONFIG = """
@@ -112,11 +112,11 @@ try:
         wait_for(lambda: os.path.exists(frames), "frames socket")
     with open(f"{out}/producer.log", "w") as log:
         if kind == "emacs":
-            start = (f'(progn (evil-mode 1) (gecko-host-demo "{GECKO}" "{url}")'
+            start = (f'(progn (evil-mode 1) (gecko-demo "{GECKO}" "{url}")'
                      f' (run-with-timer {seconds * 0.5} nil (lambda () {elisp})))')
             load_path = [argument for directory in os.environ.get("HOST_LOAD_PATH", "").split(":")
                          if directory for argument in ("-L", directory)]
-            producer = subprocess.Popen([emacs, "-Q", *load_path, "-l", HOST_EL, "--eval", start],
+            producer = subprocess.Popen([emacs, "-Q", *load_path, "-L", HOST_LISP, "-l", "gecko", "--eval", start],
                                         env=dict(inner, **gecko_vars), stdout=log, stderr=subprocess.STDOUT)
         elif kind == "gecko":
             # Gecko gets no Wayland display at all.

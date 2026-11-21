@@ -5,7 +5,7 @@
 # tree of its own, $XDG_CACHE_HOME/gecko-emacs/src, first brought to the
 # firefox/ of this checkout's working-copy commit.  Only the files that
 # changed are written, so the objdir there, obj-emacs, builds incrementally.
-# gecko-host finds the Gecko as gecko-emacs on exec-path: link
+# gecko finds the Gecko as gecko-emacs on exec-path: link
 # obj-emacs/dist/bin/gecko-emacs there once.
 set -e
 cd "$(dirname "$(realpath "$0")")"

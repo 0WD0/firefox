@@ -1,4 +1,4 @@
-;;; input-test.el --- drive input-test.html through gecko-host.el  -*- lexical-binding: t -*-
+;;; input-test.el --- drive input-test.html through gecko.el  -*- lexical-binding: t -*-
 
 ;; This Source Code Form is subject to the terms of the Mozilla Public
 ;; License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on input-test.html.
+;; Load this in an Emacs that runs `gecko-demo' on input-test.html.
 ;; It moves and clicks the compositor's pointer and types on its virtual
 ;; keyboard with wlrctl, feeds Emacs the events a keyboard would produce,
 ;; one step every half second, and writes what the page and Emacs made of
@@ -33,13 +33,13 @@
 (global-set-key (kbd "C-c t") (lambda () (interactive) (push 'c-c-t input-test--ran)))
 ;; The page draws its field, and gets its keys, until the steps that show
 ;; the field's copy in its place.
-(setopt gecko-host-field-in-page nil)
+(setopt gecko-field-in-page nil)
 ;; The user's choice of key, for the test.
-(define-key gecko-host-direct-map (kbd "C-M-q") #'gecko-host-leave-direct)
+(define-key gecko-direct-map (kbd "C-M-q") #'gecko-leave-direct)
 ;; As in configurations that number the lines of text.
 (add-hook 'text-mode-hook #'display-line-numbers-mode)
 ;; Labels a, b, c, d for the button, the lock, the field and the link.
-(setq gecko-host-hint-chars "abcdefgh")
+(setq gecko-hint-chars "abcdefgh")
 
 (defun input-test--feed (&rest events)
   (setq unread-command-events (append unread-command-events events)))
@@ -63,11 +63,11 @@ The Emacs frame is taken to be in the corner of the output."
 
 (defun input-test--caret ()
   "Return whether the page shows its caret."
-  (with-current-buffer (input-test--buffer) (gecko-host--query "caret")))
+  (with-current-buffer (input-test--buffer) (gecko--query "caret")))
 
 (defun input-test--buffer ()
   "Return the page the test drives, the first one."
-  (gethash "s1" gecko-host--pages))
+  (gethash "s1" gecko--pages))
 
 (defun input-test--local (variable)
   "Return the page's value of VARIABLE."
@@ -84,15 +84,15 @@ The Emacs frame is taken to be in the corner of the output."
 
 (defun input-test--field ()
   "Return the copy of the page's field, or nil if it has no field."
-  (with-current-buffer (gecko-host--field-buffer)
-    (and gecko-host--generation (buffer-string))))
+  (with-current-buffer (gecko--field-buffer)
+    (and gecko--generation (buffer-string))))
 
 (defun input-test--frame ()
   "Return the text size of the frame in the field's place, if it shows."
-  (and (frame-live-p gecko-host--field-frame)
-       (frame-visible-p gecko-host--field-frame)
-       (cons (frame-text-width gecko-host--field-frame)
-             (frame-text-height gecko-host--field-frame))))
+  (and (frame-live-p gecko--field-frame)
+       (frame-visible-p gecko--field-frame)
+       (cons (frame-text-width gecko--field-frame)
+             (frame-text-height gecko--field-frame))))
 
 (defun input-test--screenshot (name)
   "Take a picture of the compositor's focused window into NAME.png."
@@ -101,9 +101,9 @@ The Emacs frame is taken to be in the corner of the output."
 
 (defmacro input-test--in-field (&rest body)
   "Edit the copy of the page's field with BODY, as a command would."
-  `(with-current-buffer (gecko-host--field-buffer)
+  `(with-current-buffer (gecko--field-buffer)
      ,@body
-     (gecko-host--field-moved)))
+     (gecko--field-moved)))
 
 (defconst input-test-steps
   ;; (DOES EXPECTS): forms to evaluate, and an alist of forms and the
@@ -189,7 +189,7 @@ The Emacs frame is taken to be in the corner of the output."
     ;; Evil's search finds text in the page and selects it.
     ((input-test--feed ?/ ?b ?e ?t ?a 'return)
      (((input-test--page "selection") . "beta")
-      ((input-test--local 'gecko-host--search) . ("beta" . nil))))
+      ((input-test--local 'gecko--search) . ("beta" . nil))))
     ;; Visual state extends the page's selection, and yanking copies it.
     ((input-test--feed ?v ?e)
      (((input-test--state) . visual)
@@ -266,7 +266,7 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--state) . normal) ((input-test--page "selection") . "a")))
     ;; A caret that scrolled out of the view goes on from the text there.
     ((with-current-buffer (input-test--buffer)
-       (gecko-host--page "scroll" '((unit . "whole") (forward . t) (count . 1))))
+       (gecko--page "scroll" '((unit . "whole") (forward . t) (count . 1))))
      (((> (input-test--page "scroll") 1000) . t)))
     ((input-test--feed ?w ?y ?i ?w)
      (((current-kill 0) . "psi") ((> (input-test--page "scroll") 1000) . t)))
@@ -297,11 +297,11 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--feed 'escape)
      (((input-test--state) . motion) ((input-test--page "escapes") . 1)))
     ;; Following the link labelled d, then going back and forth.
-    ((progn (input-test--feed ?d) (gecko-host-follow-hint))
+    ((progn (input-test--feed ?d) (gecko-follow-hint))
      (((input-test--page "hash") . "#there")))
-    ((gecko-host-back)
+    ((gecko-back)
      (((input-test--page "hash") . "")))
-    ((gecko-host-forward)
+    ((gecko-forward)
      (((input-test--page "hash") . "#there")))
     ;; Entering insert state goes back into the field used last.
     ((input-test--click 100 40)
@@ -316,14 +316,14 @@ The Emacs frame is taken to be in the corner of the output."
     ((input-test--in-field (delete-char -1) (insert "bc") (goto-char 3))
      (((input-test--page "text") . "x 中😀bc")))
     ;; What the page types comes back, where the copy's point put it.
-    ((wayland-view-send-key (input-test--local 'gecko-host--view) ?Z)
+    ((wayland-view-send-key (input-test--local 'gecko--view) ?Z)
      (((input-test--page "text") . "x Z中😀bc") ((input-test--field) . "x Z中😀bc")))
     ;; So does what the page makes of an edit.
     ((input-test--in-field (goto-char (point-max)) (insert "!!"))
      (((input-test--page "text") . "X Z中😀BC") ((input-test--field) . "X Z中😀BC")))
     ;; Editing the copy in a window of its own, with Evil, keeps the page
     ;; focused.
-    ((gecko-host-edit-field)
+    ((gecko-edit-field)
      (((buffer-name (window-buffer)) . "*gecko field*") ((input-test--page "focus") . "field")))
     ((input-test--feed ?A ?y ?o 'escape)
      (((input-test--page "text") . "X Z中😀BCyo") (evil-state . normal)))
@@ -338,18 +338,18 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "focus") . "field") ((input-test--field) . "x 中")))
     ;; The copy takes the field's place in the page, and typing in the
     ;; field types there.
-    ((progn (setopt gecko-host-field-in-page t)
+    ((progn (setopt gecko-field-in-page t)
             (input-test--click 100 95))
      (((input-test--frame) . (300 . 30))
-      ((eq (selected-frame) gecko-host--field-frame) . t)
-      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . insert)
+      ((eq (selected-frame) gecko--field-frame) . t)
+      ((buffer-local-value 'evil-state (gecko--field-buffer)) . insert)
       ;; In the field's colors, without line numbers.
-      ((face-attribute 'default :foreground gecko-host--field-frame)
+      ((face-attribute 'default :foreground gecko--field-frame)
        . "#123456")
-      ((face-attribute 'default :background gecko-host--field-frame)
+      ((face-attribute 'default :background gecko--field-frame)
        . "#fffbe6")
-      ((frame-parameter gecko-host--field-frame 'cursor-color) . "#c00000")
-      ((buffer-local-value 'display-line-numbers (gecko-host--field-buffer))
+      ((frame-parameter gecko--field-frame 'cursor-color) . "#c00000")
+      ((buffer-local-value 'display-line-numbers (gecko--field-buffer))
        . nil)))
     ((input-test--feed ?k ?l)
      (((input-test--page "text") . "x 中kl") ((input-test--field) . "x 中kl")))
@@ -362,38 +362,38 @@ The Emacs frame is taken to be in the corner of the output."
     ;; Evil's normal state in the field, and back to the page.
     ((input-test--feed 'escape ?x)
      (((input-test--page "text") . "x 中k")
-      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . normal)))
+      ((buffer-local-value 'evil-state (gecko--field-buffer)) . normal)))
     ;; The pointer over the field is the copy's: a click past the text puts
     ;; point at its end, and the page does not see it.
     ((progn (input-test--in-field (goto-char (point-min)))
             (setq input-test--downs (input-test--page "downs"))
             (input-test--click 200 95))
-     (((with-current-buffer (gecko-host--field-buffer) (point)) . 4)
-      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . normal)
+     (((with-current-buffer (gecko--field-buffer) (point)) . 4)
+      ((buffer-local-value 'evil-state (gecko--field-buffer)) . normal)
       ((- (input-test--page "downs") input-test--downs) . 0)))
     ((input-test--feed ?i ?Q 'escape)
      (((input-test--page "text") . "x 中Qk")))
     ;; A selection made backwards stays so in the page, which gives the copy
     ;; nothing back to undo it with.
     ((input-test--feed ?v ?h ?h)
-     (((buffer-local-value 'evil-state (gecko-host--field-buffer)) . visual)
-      ((with-current-buffer (gecko-host--field-buffer)
-         (cons (point) (gecko-host--field-selection)))
+     (((buffer-local-value 'evil-state (gecko--field-buffer)) . visual)
+      ((with-current-buffer (gecko--field-buffer)
+         (cons (point) (gecko--field-selection)))
        . (2 4 . 1))))
     ((input-test--feed 'escape)
-     (((buffer-local-value 'evil-state (gecko-host--field-buffer)) . normal)))
+     (((buffer-local-value 'evil-state (gecko--field-buffer)) . normal)))
     ;; A click in the field from the page types there.
-    ((progn (gecko-host--leave-field-frame)
+    ((progn (gecko--leave-field-frame)
             (input-test--click 200 95))
-     (((eq (selected-frame) gecko-host--field-frame) . t)
-      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . insert)
+     (((eq (selected-frame) gecko--field-frame) . t)
+      ((buffer-local-value 'evil-state (gecko--field-buffer)) . insert)
       ((- (input-test--page "downs") input-test--downs) . 0)))
-    ((gecko-host-leave-field)
+    ((gecko-leave-field)
      (((input-test--page "focus") . "") ((input-test--frame) . nil)
       ((eq (window-buffer) (input-test--buffer)) . t)
       ((input-test--state) . motion)))
     ;; The rest types to the page again.
-    ((progn (setopt gecko-host-field-in-page nil)
+    ((progn (setopt gecko-field-in-page nil)
             (input-test--feed ?i))
      (((input-test--page "focus") . "field") ((input-test--state) . insert)))
     ((input-test--in-field (erase-buffer) (insert "x 中"))
@@ -409,52 +409,52 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--state) . motion)))
     ;; The whole keyboard: motion state's keys reach the page as they are,
     ;; releases too, and none reach Emacs.
-    ((progn (gecko-host-direct)
+    ((progn (gecko-direct)
             (setq input-test--ups (input-test--page "ups")))
-     (((input-test--local 'gecko-host--direct) . t)))
+     (((input-test--local 'gecko--direct) . t)))
     ((input-test--wlrctl 'keyboard 'type "zz")
      (((input-test--page "text") . "x 中okzz") ((input-test--field) . "x 中okzz")
       ((- (input-test--page "ups") input-test--ups) . 2)
       ((input-test--state) . motion)))
     ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
-     (((input-test--local 'gecko-host--direct) . nil)
+     (((input-test--local 'gecko--direct) . nil)
       ((input-test--page "text") . "x 中okzz")))
     ;; A page that takes the pointer gets the keyboard too.
     ((input-test--click 260 40)
      (((input-test--page "locked") . t)
-      ((input-test--local 'gecko-host--direct) . auto)))
+      ((input-test--local 'gecko--direct) . auto)))
     ((input-test--wlrctl 'keyboard 'type "q" 'modifiers "CTRL,ALT")
-     (((input-test--local 'gecko-host--direct) . nil)))
+     (((input-test--local 'gecko--direct) . nil)))
     ;; In two windows, the page is live in the one used last, and the
     ;; other goes on showing it as it was there.
     ((progn (split-window-right) (other-window 1))
-     (((eq (with-current-buffer (input-test--buffer) (gecko-host--window))
+     (((eq (with-current-buffer (input-test--buffer) (gecko--window))
            (selected-window)) . t)
-      ((= (car (input-test--local 'gecko-host--size)) (window-body-width nil t))
+      ((= (car (input-test--local 'gecko--size)) (window-body-width nil t))
        . t)))
     ((input-test--screenshot "two-windows")
      ())
     ((select-window (window-in-direction 'left))
-     (((eq (with-current-buffer (input-test--buffer) (gecko-host--window))
+     (((eq (with-current-buffer (input-test--buffer) (gecko--window))
            (selected-window)) . t)
-      ((= (car (input-test--local 'gecko-host--size)) (window-body-width nil t))
+      ((= (car (input-test--local 'gecko--size)) (window-body-width nil t))
        . t)))
     ((input-test--screenshot "back")
      ())
     ;; In a frame of its own too, and the copy of the field takes the keys
     ;; of that frame.
     ((progn (delete-other-windows)
-            (setopt gecko-host-field-in-page t)
+            (setopt gecko-field-in-page t)
             (select-frame-set-input-focus (make-frame)))
      (((eq (window-frame (with-current-buffer (input-test--buffer)
-                            (gecko-host--window)))
+                            (gecko--window)))
            (selected-frame))
        . t)))
-    ((with-current-buffer (input-test--buffer) (gecko-host-insert))
-     (((eq (frame-parent gecko-host--field-frame)
-           (window-frame (gecko-host--window)))
+    ((with-current-buffer (input-test--buffer) (gecko-insert))
+     (((eq (frame-parent gecko--field-frame)
+           (window-frame (gecko--window)))
        . t)
-      ((eq (selected-frame) gecko-host--field-frame) . t)))
+      ((eq (selected-frame) gecko--field-frame) . t)))
     ((input-test--wlrctl 'keyboard 'type "w")
      (((length (input-test--page "text")) . 8)
       ((equal (input-test--field) (input-test--page "text")) . t)))

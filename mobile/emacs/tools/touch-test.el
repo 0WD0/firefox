@@ -1,4 +1,4 @@
-;;; touch-test.el --- touch input-test.html through gecko-host.el  -*- lexical-binding: t -*-
+;;; touch-test.el --- touch input-test.html through gecko.el  -*- lexical-binding: t -*-
 
 ;; This Source Code Form is subject to the terms of the Mozilla Public
 ;; License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on input-test.html in
+;; Load this in an Emacs that runs `gecko-demo' on input-test.html in
 ;; a nested weston whose touchscreen frames/touch.so drives, as check.py
 ;; does with CHECK_COMPOSITOR=weston.  It touches the page, one step every
 ;; half second, and writes what the page and Emacs made of each step to the
@@ -23,7 +23,7 @@
 
 (defun touch-test--page (name)
   "Return the page's state NAME, which it shows in its title."
-  (let ((title (buffer-name (gethash "s1" gecko-host--pages))))
+  (let ((title (buffer-name (gethash "s1" gecko--pages))))
     (gethash name (json-parse-string
                    (substring title (length "*gecko: ") -1)))))
 
@@ -37,7 +37,7 @@
 MOVES is a list of steps 16 ms apart; each step lists for every finger
 its X and Y on the page, nil once it is up.  The frame is taken to be in
 the corner of the output, as kiosk mode puts it."
-  (pcase-let ((`(,left ,top . ,_) (window-body-pixel-edges (with-current-buffer (gethash "s1" gecko-host--pages) (gecko-host--window))))
+  (pcase-let ((`(,left ,top . ,_) (window-body-pixel-edges (with-current-buffer (gethash "s1" gecko--pages) (gecko--window))))
               (down nil))
     (cl-loop
      for step in moves for delay from 0 by 0.016
@@ -85,11 +85,11 @@ the corner of the output, as kiosk mode puts it."
     ;; A tap on the field puts the keyboard in the copy in its place.
     ((touch-test--tap 100 95)
      (((touch-test--page "focus") . "field")
-      ((eq (selected-frame) gecko-host--field-frame) . t)
-      ((buffer-local-value 'evil-state (gecko-host--field-buffer)) . insert)))
+      ((eq (selected-frame) gecko--field-frame) . t)
+      ((buffer-local-value 'evil-state (gecko--field-buffer)) . insert)))
     ((setq unread-command-events (list ?o ?k))
      (((touch-test--page "text") . "ok")))
-    ((gecko-host-leave-field)
+    ((gecko-leave-field)
      (((touch-test--page "focus") . "")))
     ;; A finger pans the page, and two zoom it.
     ((touch-test--swipe 200 400 -300)

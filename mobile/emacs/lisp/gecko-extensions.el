@@ -1,0 +1,313 @@
+;;; gecko-extensions.el --- Gecko's extensions  -*- lexical-binding: t -*-
+
+;; This Source Code Form is subject to the terms of the Mozilla Public
+;; License, v. 2.0. If a copy of the MPL was not distributed with this
+;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+;;; Commentary:
+
+;; `gecko-extensions' lists Gecko's extensions (WebExtensions), and
+;; `gecko-install-extension' installs one from a file, a URL or its page on
+;; addons.mozilla.org, after asking whether to grant what it asks for, as
+;; updates and extensions asking for more do too, and those a page of
+;; addons.mozilla.org installs.  On the list's line or one read,
+;; `gecko-toggle-extension' turns an extension on or off,
+;; `gecko-toggle-extension-private' lets it into private sessions or not,
+;; and `gecko-update-extension' and `gecko-uninstall-extension' update and
+;; remove it.
+
+;;; Code:
+
+(require 'gecko)
+
+(declare-function ffap-read-file-or-url "ffap" (prompt guess))
+(defvar url-http-end-of-headers)
+
+(defvar gecko--extensions nil
+  "Gecko's extensions as it listed them last.
+Each is a hash table; see exportExtension in GeckoViewWebExtension.sys.mjs.")
+
+(defconst gecko--install-errors
+  '((-1 . "network failure") (-2 . "the file is not the one expected")
+    (-3 . "corrupt file") (-4 . "cannot write the file")
+    (-5 . "not signed") (-8 . "not allowed from that site")
+    (-10 . "blocked") (-11 . "incompatible") (-12 . "not an extension")
+    (-13 . "only an administrator can install it") (-14 . "blocked"))
+  "Why AddonManager could not install an extension, by its error code.")
+
+(defun gecko--extension-request (event data what &optional done)
+  "Ask Gecko's extension manager for EVENT with DATA, doing WHAT.
+DONE gets the answer if it succeeds; otherwise say why WHAT failed."
+  (gecko--request
+   event data
+   (lambda (answer ok)
+     (cond
+      (ok (when done (funcall done answer)))
+      ((not (hash-table-p answer)) (message "%s failed: %s" what answer))
+      ((eq (gethash "cancelledByUser" answer) t) (message "%s cancelled" what))
+      (t (message "%s failed: %s" what
+                  (alist-get (gethash "installError" answer)
+                             gecko--install-errors
+                             (format "error %s" (gethash "installError" answer)))))))))
+
+(defun gecko--extension (field extension)
+  "Return FIELD of the metadata of EXTENSION."
+  (gethash field (gethash "metaData" extension)))
+
+(defun gecko--extension-name (extension)
+  (concat (gecko--extension "name" extension) " "
+          (gecko--extension "version" extension)))
+
+(defun gecko--list-extensions (&optional function)
+  "Ask Gecko for its extensions, then update their list and call FUNCTION."
+  (gecko--extension-request
+   "GeckoView:WebExtension:List" :null "Listing extensions"
+   (lambda (answer)
+     (setq gecko--extensions (append (gethash "extensions" answer) nil))
+     (when-let* ((buffer (get-buffer "*gecko extensions*")))
+       (with-current-buffer buffer
+         (setq tabulated-list-entries
+               (mapcar #'gecko--extension-entry gecko--extensions))
+         (tabulated-list-print t)))
+     (when function
+       (funcall function)))))
+
+(defun gecko--extension-entry (extension)
+  (let ((flags (append (gecko--extension "disabledFlags" extension) nil)))
+    (list (gethash "webExtensionId" extension)
+          (vector (gecko--extension "name" extension)
+                  (gecko--extension "version" extension)
+                  (cond ((eq (gecko--extension "enabled" extension) t) "on")
+                        ((equal flags '("userDisabled")) "off")
+                        (t (string-join (delete "userDisabled" flags) " ")))
+                  (if (eq (gecko--extension "privateBrowsingAllowed"
+                                                  extension)
+                          t)
+                      "yes" "")
+                  (gethash "webExtensionId" extension)))))
+
+(define-derived-mode gecko-extensions-mode tabulated-list-mode "Extensions"
+  "Major mode of the list of Gecko's extensions.
+Reverting the buffer asks Gecko again."
+  (setq tabulated-list-format [("Name" 30 t) ("Version" 12 nil) ("State" 12 t)
+                               ("Private" 8 t) ("Id" 0 t)]
+        tabulated-list-sort-key '("Name"))
+  (add-hook 'tabulated-list-revert-hook #'gecko--list-extensions nil t)
+  (tabulated-list-init-header))
+
+(defun gecko-extensions ()
+  "Show the list of Gecko's extensions."
+  (interactive)
+  (gecko--list-extensions)
+  (with-current-buffer (get-buffer-create "*gecko extensions*")
+    (unless (derived-mode-p 'gecko-extensions-mode)
+      (gecko-extensions-mode))
+    (pop-to-buffer (current-buffer))))
+
+(defun gecko--read-extension (prompt)
+  "Return the extension of the list's line, or one read with PROMPT."
+  (if-let* ((id (and (derived-mode-p 'gecko-extensions-mode)
+                     (tabulated-list-get-id))))
+      (seq-find (lambda (extension)
+                  (equal (gethash "webExtensionId" extension) id))
+                gecko--extensions)
+    (let (listed)
+      (gecko--list-extensions (lambda () (setq listed t)))
+      (with-timeout (5 (error "Gecko did not list its extensions"))
+        (while (not listed)
+          (accept-process-output gecko--connection 0.05)))
+      (let ((extensions
+             (mapcar (lambda (extension)
+                       (cons (format "%s (%s)"
+                                     (gecko--extension-name extension)
+                                     (gethash "webExtensionId" extension))
+                             extension))
+                     gecko--extensions)))
+        (unless extensions
+          (user-error "Gecko has no extensions"))
+        (cdr (assoc (completing-read prompt extensions nil t) extensions))))))
+
+(defun gecko--amo-page (url)
+  "Return the name addons.mozilla.org gives the extension of the page URL."
+  (and url
+       (string-match "\\`https://addons\\.mozilla\\.org/\\(?:[^/]+/\\)*addon/\\([^/?#]+\\)"
+                     url)
+       (match-string 1 url)))
+
+(defun gecko-install-extension (location)
+  "Install the extension in the file or at the URL LOCATION.
+LOCATION may be the extension's page on addons.mozilla.org too.  Gecko
+asks first whether to grant what the extension asks for."
+  (interactive
+   (list (progn
+           (require 'ffap)
+           (ffap-read-file-or-url
+          "Install extension from (file, URL or addons.mozilla.org page): "
+          (or (and (gecko--amo-page gecko--url) gecko--url)
+              (thing-at-point 'url))))))
+  (if-let* ((name (gecko--amo-page location)))
+      (url-retrieve
+       (format "https://addons.mozilla.org/api/v5/addons/addon/%s/"
+               (url-hexify-string name))
+       (lambda (status)
+         (let ((failure (plist-get status :error))
+               (file (progn (goto-char url-http-end-of-headers)
+                            (ignore-errors
+                              (gethash "url" (gethash "file" (gethash "current_version"
+                                                                      (json-parse-buffer))))))))
+           (kill-buffer)
+           (if file
+               (gecko-install-extension file)
+             (message "addons.mozilla.org has no file for %s%s" name
+                      (if failure (format ": %S" failure) "")))))
+       nil t t)
+    (gecko--extension-request
+     "GeckoView:WebExtension:Install"
+     `((locationUri . ,(if (string-match-p "\\`[a-z]+://" location)
+                           location
+                         (url-encode-url
+                          (concat "file://" (expand-file-name location)))))
+       (installId . ,(format "%x" (random)))
+       (installMethod . "manager"))
+     (format "Installing %s" location))))
+
+(defun gecko-uninstall-extension (extension)
+  "Remove EXTENSION and what it keeps."
+  (interactive (list (gecko--read-extension "Uninstall extension: ")))
+  (let ((name (gecko--extension-name extension)))
+    (when (y-or-n-p (format "Remove %s and what it keeps? " name))
+      (gecko--extension-request
+       "GeckoView:WebExtension:Uninstall"
+       `((webExtensionId . ,(gethash "webExtensionId" extension)))
+       (format "Removing %s" name)
+       (lambda (_) (message "Removed %s" name))))))
+
+(defun gecko-toggle-extension (extension)
+  "Turn EXTENSION off if it is on, or on."
+  (interactive (list (gecko--read-extension "Turn on or off: ")))
+  (let ((on (eq (gecko--extension "enabled" extension) t))
+        (name (gecko--extension-name extension)))
+    (gecko--extension-request
+     (if on "GeckoView:WebExtension:Disable" "GeckoView:WebExtension:Enable")
+     `((webExtensionId . ,(gethash "webExtensionId" extension))
+       (source . "user"))
+     (format "Turning %s %s" (if on "off" "on") name)
+     (lambda (_) (message "%s is %s" name (if on "off" "on"))))))
+
+(defun gecko-toggle-extension-private (extension)
+  "Let EXTENSION run in private sessions, or stop it from."
+  (interactive (list (gecko--read-extension "In private sessions: ")))
+  (let ((allowed (not (eq (gecko--extension "privateBrowsingAllowed"
+                                                 extension)
+                          t)))
+        (name (gecko--extension-name extension)))
+    (gecko--extension-request
+     "GeckoView:WebExtension:SetPBAllowed"
+     `((extensionId . ,(gethash "webExtensionId" extension))
+       (allowed . ,(if allowed t :false)))
+     (format "Changing %s" name)
+     (lambda (_)
+       (message "%s %s in private sessions" name (if allowed "runs" "stays out"))
+       (gecko--list-extensions)))))
+
+(defun gecko-update-extension (extension)
+  "Update EXTENSION, if there is a newer version where it came from."
+  (interactive (list (gecko--read-extension "Update extension: ")))
+  (let ((name (gecko--extension-name extension)))
+    (gecko--extension-request
+     "GeckoView:WebExtension:Update"
+     `((webExtensionId . ,(gethash "webExtensionId" extension)))
+     (format "Updating %s" name)
+     (lambda (answer)
+       (if (hash-table-p answer)
+           (message "Updated %s to %s" name
+                    (gecko--extension "version" (gethash "extension" answer)))
+         (message "%s is up to date" name))))))
+
+(defun gecko--extension-ask (event data callback)
+  "Ask whether to grant what an extension asks for in Gecko's EVENT.
+DATA is the event's, and CALLBACK Gecko's for the answer."
+  (let* ((install (equal event "GeckoView:WebExtension:InstallPrompt"))
+         (update (equal event "GeckoView:WebExtension:UpdatePrompt"))
+         (extension (gethash "extension" data))
+         (permissions (gethash "permissions" data))
+         (name (if extension
+                   (gecko--extension-name extension)
+                 (let ((id (gethash "extensionId" data)))
+                   (or (seq-some (lambda (known)
+                                   (and (equal (gethash "webExtensionId" known) id)
+                                        (gecko--extension-name known)))
+                                 gecko--extensions)
+                       id))))
+         (asked
+          (cond
+           (install `(("What it may do" . ,permissions)
+                      ("Sites" . ,(gethash "origins" data))
+                      ("Data it collects" . ,(gethash "dataCollectionPermissions" data))))
+           (update `(("What it may do now too" . ,(gethash "newPermissions" data))
+                     ("Sites now too" . ,(gethash "newOrigins" data))
+                     ("Data it collects now too"
+                      . ,(gethash "newDataCollectionPermissions" data))))
+           (t `(("What it may do" . ,(gethash "permissions" permissions))
+                ("Sites" . ,(gethash "origins" permissions))
+                ("Data it collects" . ,(gethash "data_collection" permissions))))))
+         (buffer (get-buffer-create "*gecko extension asks*"))
+         window allow)
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert name "\n")
+        (pcase-dolist (`(,heading . ,items) asked)
+          (when (and (sequencep items) (length> items 0))
+            (insert "\n" heading ":\n")
+            (seq-doseq (item items)
+              (insert "  " item "\n"))))
+        (when (= (count-lines (point-min) (point-max)) 1)
+          (insert "\nIt asks for nothing.\n")))
+      (special-mode))
+    (setq window (display-buffer buffer '(display-buffer-below-selected
+                                          (window-height . fit-window-to-buffer))))
+    (unwind-protect
+        (setq allow (condition-case nil
+                        (let ((use-dialog-box nil))
+                          (y-or-n-p (format (cond (install "Install %s? ")
+                                                (update "Update %s? ")
+                                                (t "Let %s do this? "))
+                                          name)))
+                      (quit nil)))
+      (when (window-live-p window)
+        (quit-window t window)))
+    (gecko--send
+     `((t . "reply") (cb . ,callback) (ok . t)
+       (data . ((allow . ,(if allow t :false))
+                ;; As Firefox's checkboxes start: neither.
+                ,@(and install '((privateBrowsingAllowed . :false)
+                                 (isTechnicalAndInteractionDataGranted
+                                  . :false)))))))))
+
+(gecko--on '("GeckoView:WebExtension:InstallPrompt"
+             "GeckoView:WebExtension:UpdatePrompt"
+             "GeckoView:WebExtension:OptionalPrompt")
+           (lambda (event data message)
+             (run-at-time 0 nil #'gecko--extension-ask event data
+                          (gethash "cb" message))))
+;; Whether a command of the host's or a page asked for it.
+(gecko--on "GeckoView:WebExtension:OnInstalled"
+           (lambda (_event data _message)
+             (message "Installed %s"
+                      (gecko--extension-name (gethash "extension" data)))))
+;; Of an extension a page installs.
+(gecko--on "GeckoView:WebExtension:OnInstallationFailed"
+           (lambda (_event data _message)
+             (message "Installing %s failed: %s" (gethash "addonName" data)
+                      (alist-get (gethash "error" data) gecko--install-errors
+                                 (format "error %s" (gethash "error" data))))))
+(gecko--on '("GeckoView:WebExtension:OnInstalled"
+             "GeckoView:WebExtension:OnUninstalled"
+             "GeckoView:WebExtension:OnEnabled"
+             "GeckoView:WebExtension:OnDisabled"
+             "GeckoView:WebExtension:OnOptionalPermissionsChanged")
+           (lambda (&rest _) (gecko--list-extensions)))
+
+(provide 'gecko-extensions)
+;;; gecko-extensions.el ends here

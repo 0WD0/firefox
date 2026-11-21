@@ -54,7 +54,7 @@ def main():
     parser.add_argument("--profile")
     args = parser.parse_args()
 
-    work = tempfile.mkdtemp(prefix="gecko-host-")
+    work = tempfile.mkdtemp(prefix="gecko-")
     path = os.path.join(work, "host.sock")
     server = socket.socket(socket.AF_UNIX)
     server.bind(path)

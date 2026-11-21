@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on prompt-test.html.
+;; Load this in an Emacs that runs `gecko-demo' on prompt-test.html.
 ;; Like input-test.el it clicks with wlrctl in a compositor of its own;
 ;; each click makes the page ask for something, the test types the answer
 ;; when Emacs asks, and what the page got goes to the file
@@ -24,15 +24,15 @@
 (defvar prompt-test--results nil)
 (defvar prompt-test--directory (file-name-directory load-file-name))
 
-(advice-add 'gecko-host--prompt :before
+(advice-add 'gecko--prompt :before
             (lambda (data _callback)
               (push (gethash "type" data) prompt-test--asked)))
-(advice-add 'gecko-host--question :before
+(advice-add 'gecko--question :before
             (lambda (&rest _)
               (setq unread-command-events
                     (listify-key-sequence prompt-test--keys))))
 
-(defun prompt-test--buffer () (gethash "s1" gecko-host--pages))
+(defun prompt-test--buffer () (gethash "s1" gecko--pages))
 
 (defun prompt-test--click (y keys)
   "Click the page at Y, and answer with KEYS."
@@ -63,7 +63,7 @@
     ("popup kept back" . ignore)
     ("popup let through" . ,(lambda ()
                               (with-current-buffer (prompt-test--buffer)
-                                (gecko-host-open-blocked))))))
+                                (gecko-open-blocked))))))
 
 (defun prompt-test--step ()
   (pcase-let ((`(,name . ,function) (pop prompt-test--steps)))
@@ -74,7 +74,7 @@
      1.5 nil
      (lambda ()
        (push (list name (reverse prompt-test--asked)
-                   (hash-table-count gecko-host--pages)
+                   (hash-table-count gecko--pages)
                    (buffer-name (prompt-test--buffer)))
              prompt-test--results)
        (setq prompt-test--asked nil)

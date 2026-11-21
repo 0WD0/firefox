@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on picture-test.html,
+;; Load this in an Emacs that runs `gecko-demo' on picture-test.html,
 ;; in a compositor of its own, as check.py does, with video.el and its
 ;; module in HOST_LOAD_PATH: the video's controls are that package's.  It writes what Emacs
 ;; made of each step to the file `picture-test-out', and pictures of the
@@ -21,10 +21,10 @@
 (defvar picture-test-out nil "The file the results go to.")
 (defvar picture-test--results nil)
 
-(defun picture-test--buffer () (gethash "s1" gecko-host--pages))
+(defun picture-test--buffer () (gethash "s1" gecko--pages))
 
 (defun picture-test--video ()
-  (buffer-local-value 'gecko-host--video (picture-test--buffer)))
+  (buffer-local-value 'gecko--video (picture-test--buffer)))
 
 (defun picture-test--state ()
   "Return whether the page of the video is there, and whether a window shows it."
@@ -41,10 +41,10 @@
 
 (defun picture-test--player ()
   "Return video.el's player for the video."
-  (buffer-local-value 'gecko-host--video-player (picture-test--video)))
+  (buffer-local-value 'gecko--video-player (picture-test--video)))
 
 (defun picture-test--toggle (buffer)
-  (with-current-buffer buffer (gecko-host-picture-in-picture)))
+  (with-current-buffer buffer (gecko-picture-in-picture)))
 
 (defmacro picture-test--in-video (&rest body)
   `(with-current-buffer (picture-test--video) ,@body))
