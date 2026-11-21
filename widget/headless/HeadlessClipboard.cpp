@@ -6,9 +6,11 @@
 
 #include "imgIContainer.h"
 #include "imgITools.h"
+#include "mozilla/Services.h"
 #include "nsCOMPtr.h"
 #include "nsComponentManagerUtils.h"
 #include "nsIInputStream.h"
+#include "nsIObserverService.h"
 #include "nsISupportsPrimitives.h"
 #include "nsStreamUtils.h"
 #include "nsStringStream.h"
@@ -98,6 +100,15 @@ HeadlessClipboard::SetNativeClipboardData(nsITransferable* aTransferable,
     nsAutoString utf16string;
     wideString->GetData(utf16string);
     isText ? clipboard->SetText(utf16string) : clipboard->SetHTML(utf16string);
+  }
+
+  // The embedder has the clipboard people use; it takes the text from here.
+  if (aWhichClipboard == kGlobalClipboard && clipboard->HasText()) {
+    if (nsCOMPtr<nsIObserverService> observers =
+            services::GetObserverService()) {
+      observers->NotifyObservers(nullptr, "headless-clipboard-text",
+                                 PromiseFlatString(clipboard->GetText()).get());
+    }
   }
 
   return NS_OK;

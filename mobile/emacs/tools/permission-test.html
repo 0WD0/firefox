@@ -9,7 +9,8 @@
 <button style="top:10px" onclick="Notification.requestPermission().then(answer => state.notify = answer)">notify</button>
 <button style="top:50px" onclick="navigator.geolocation.getCurrentPosition(() => state.where = 'known', error => state.where = error.code)">where</button>
 <button style="top:90px" onclick="navigator.mediaDevices.getUserMedia({audio: true}).then(() => state.media = 'heard', error => state.media = error.name)">media</button>
-<button style="top:130px" onclick="navigator.clipboard.readText().then(() => state.clipboard = 'read', error => state.clipboard = error.name)">clipboard</button>
+<button style="top:130px" onclick="navigator.clipboard.readText().then(text => state.clipboard = text, error => state.clipboard = error.name)">clipboard</button>
+<button style="top:170px" onclick="navigator.clipboard.writeText('from the page').then(() => state.copied = true)">copy</button>
 <script>
   // What the page was let do, for the test to read in the title.
   const state = {};

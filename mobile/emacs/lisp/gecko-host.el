@@ -2195,6 +2195,7 @@ for; elsewhere it goes in front.")
                gecko-host--active 'unknown
                gecko-host--focused 'unknown))
        (gecko-host--place))
+      ("clipboard" (kill-new (gethash "text" message)))
       ("reply"
        (let* ((number (gethash "cb" message))
               (function (gethash number gecko-host--callbacks)))
@@ -2280,7 +2281,13 @@ MESSAGE is the whole message."
         (lambda ()
           (and (y-or-n-p (format "%sLet the page read the clipboard? "
                                  (gecko-host--site)))
-               t))
+               ;; Gecko's clipboard is its own; it reads what Emacs would
+               ;; yank.
+               (progn
+                 (gecko-host--send
+                  `((t . "clipboard")
+                    (text . ,(or (ignore-errors (current-kill 0 t)) ""))))
+                 t)))
         (gethash "cb" message) :false)))
     ("GeckoView:DismissClipboardPermissionRequest"
      (with-current-buffer page (gecko-host--dismiss 'clipboard)))
