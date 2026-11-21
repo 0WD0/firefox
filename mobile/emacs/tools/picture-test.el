@@ -7,7 +7,8 @@
 ;;; Commentary:
 
 ;; Load this in an Emacs that runs `gecko-host-demo' on picture-test.html,
-;; in a compositor of its own, as check.py does.  It writes what Emacs
+;; in a compositor of its own, as check.py does, with video.el and its
+;; module in HOST_LOAD_PATH: the video's controls are that package's.  It writes what Emacs
 ;; made of each step to the file `picture-test-out', and pictures of the
 ;; frame beside it.
 ;;
@@ -26,13 +27,27 @@
   (buffer-local-value 'gecko-host--video (picture-test--buffer)))
 
 (defun picture-test--state ()
-  "Return the name of the page of the video, and whether a window shows it."
+  "Return whether the page of the video is there, and whether a window shows it."
   (let ((video (picture-test--video)))
     (and (buffer-live-p video)
-         (list (buffer-name video) (and (get-buffer-window video) t)))))
+         (list (string-prefix-p "*gecko video: " (buffer-name video))
+               (and (get-buffer-window video) t)))))
+
+(defun picture-test--page (name)
+  "Return the page's state NAME, which it shows in its title."
+  (gethash name (json-parse-string
+                 (substring (buffer-name (picture-test--buffer))
+                            (length "*gecko: ") -1))))
+
+(defun picture-test--player ()
+  "Return video.el's player for the video."
+  (buffer-local-value 'gecko-host--video-player (picture-test--video)))
 
 (defun picture-test--toggle (buffer)
   (with-current-buffer buffer (gecko-host-picture-in-picture)))
+
+(defmacro picture-test--in-video (&rest body)
+  `(with-current-buffer (picture-test--video) ,@body))
 
 (defun picture-test--click (x y)
   (pcase-let ((`(,left ,top . ,_)
@@ -46,23 +61,50 @@
 (defconst picture-test-steps
   ;; (DOES EXPECTS), as in input-test.el.
   '(((picture-test--toggle (picture-test--buffer))
-     (((picture-test--state) . ("*gecko video: film*" t))))
+     (((picture-test--state) . (t t))))
     ((call-process "niri" nil nil nil "msg" "action" "screenshot-window"
                    "--path" (concat picture-test-out ".png"))
      ())
+    ;; The video's controls are video.el's commands, on its keys.
+    ((picture-test--in-video (video-toggle))
+     (((picture-test--page "paused") . t)
+      ((video-player-state (picture-test--player)) . paused)))
+    ((picture-test--in-video (video-toggle))
+     (((picture-test--page "paused") . :false)
+      ((video-player-state (picture-test--player)) . playing)
+      ((picture-test--in-video (key-binding (kbd "RET"))) . video-toggle)
+      ((picture-test--in-video (key-binding "p")) . video-toggle)
+      ((picture-test--in-video (key-binding "q")) . video-quit)))
+    ((picture-test--in-video (video-down))
+     (((picture-test--page "volume") . 95)
+      ((video-player-volume (picture-test--player)) . 0.95)))
+    ;; The film is muted to begin with, which Gecko told.
+    ((picture-test--in-video (video-toggle-muted))
+     (((picture-test--page "muted") . :false)
+      ((video-player-muted (picture-test--player)) . nil)))
+    ((picture-test--in-video (video-toggle-muted))
+     (((picture-test--page "muted") . t)
+      ((video-player-muted (picture-test--player)) . t)))
+    ;; Its key for leaving goes back to the page the video is in.
+    ((progn (select-window (get-buffer-window (picture-test--video)))
+            (picture-test--in-video (video-quit)))
+     (((picture-test--state) . nil)
+      ((window-buffer) . (picture-test--buffer))))
+    ((picture-test--toggle (picture-test--buffer))
+     (((picture-test--state) . (t t))))
     ;; The command ends it from the page of the video's.
     ((picture-test--toggle (picture-test--buffer))
      (((picture-test--state) . nil)))
     ;; From the page of the video, it goes back to the page it is in.
     ((picture-test--toggle (picture-test--buffer))
-     (((picture-test--state) . ("*gecko video: film*" t))))
+     (((picture-test--state) . (t t))))
     ((progn (select-window (get-buffer-window (picture-test--video)))
             (picture-test--toggle (picture-test--video)))
      (((picture-test--state) . nil)
       ((window-buffer) . (picture-test--buffer))))
     ;; The page of a video that leaves its page goes with it.
     ((picture-test--toggle (picture-test--buffer))
-     (((picture-test--state) . ("*gecko video: film*" t))))
+     (((picture-test--state) . (t t))))
     ((picture-test--click 100 175)
      (((picture-test--state) . nil)))))
 

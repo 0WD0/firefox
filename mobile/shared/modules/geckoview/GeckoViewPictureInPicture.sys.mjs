@@ -258,6 +258,7 @@ export class GeckoViewPictureInPicture extends GeckoViewModule {
     this.registerListener([
       "GeckoView:PictureInPicture:Request",
       "GeckoView:PictureInPicture:Exit",
+      "GeckoView:PictureInPicture:Control",
     ]);
 
     // A session opened against a placement is the player for the request that minted its token.
@@ -288,6 +289,13 @@ export class GeckoViewPictureInPicture extends GeckoViewModule {
           () => aCallback.onSuccess(null),
           e => aCallback.onError(e.message)
         );
+        break;
+      // The embedder's controls, of the player's session: the message of toolkit's player
+      // called `name`, less its "PictureInPicture:", with `data`.
+      case "GeckoView:PictureInPicture:Control":
+        this.browser.browsingContext.currentWindowGlobal
+          .getActor("GeckoViewPictureInPicturePlayer")
+          .sendAsyncMessage(`PictureInPicture:${aData.name}`, aData.data);
         break;
       case "GeckoView:PictureInPicture:Exit":
         GeckoViewPictureInPictureController.forgetSession(

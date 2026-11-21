@@ -3,7 +3,7 @@
    - License, v. 2.0. If a copy of the MPL was not distributed with this
    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
 <meta charset="utf-8">
-<title>film</title>
+<title>{}</title>
 <body style="margin: 0; background: #fff">
 <video id="video" muted style="position: absolute; left: 20px; top: 20px; width: 160px; height: 120px"></video>
 <button style="position: absolute; left: 20px; top: 160px; width: 160px; height: 30px"
@@ -22,6 +22,21 @@
     context.fillRect(frame++ % 140, 50, 20, 20);
   }, 50);
   const video = document.getElementById("video");
-  video.srcObject = canvas.captureStream();
+  // A film with an end, to move about in, can be named: ?src=ADDRESS.
+  const src = new URLSearchParams(location.search).get("src");
+  if (src) {
+    video.src = src;
+    video.loop = true;
+  } else {
+    video.srcObject = canvas.captureStream();
+  }
   video.play();
+  // What became of the video, for the test to read in the title.
+  setInterval(() => {
+    document.title = JSON.stringify({
+      paused: video.paused, muted: video.muted,
+      volume: Math.round(video.volume * 100),
+      time: Math.floor(video.currentTime),
+    });
+  }, 100);
 </script>

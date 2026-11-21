@@ -2272,6 +2272,9 @@ MESSAGE is the whole message."
     ("GeckoView:PictureInPicture:Launch"
      (with-current-buffer page
        (gecko-host--show-video (gethash "placementToken" data))))
+    ("GeckoView:PictureInPicture:State"
+     (with-current-buffer page
+       (gecko-host--video-changed (gethash "name" data) (gethash "data" data))))
     ;; The video ended or left the page.
     ("GeckoView:PictureInPicture:Close"
      (with-current-buffer page
@@ -2438,7 +2441,95 @@ From the page of the video, go back to the page it is in."
       (gecko-host--rename)
       (puthash gecko-host--id video gecko-host--pages))
     (display-buffer video '(nil (category . gecko-host-video)))
-    (gecko-host--open-session video)))
+    (gecko-host--open-session video)
+    (with-current-buffer video (gecko-host--video-controls))))
+
+;; The video is still the page's, which plays it.  With video.el, the page
+;; of the video has that package's transport commands on their keys and
+;; the position in the mode line: a player of video.el's stands for Gecko's
+;; there, which passes the requests on as the controls of Firefox's window
+;; for the video would, and takes what Gecko tells of the video.
+
+(declare-function video-external-player-create "video-runtime" (function))
+(declare-function video-external-player-update "video-runtime"
+                  (player &rest properties))
+(declare-function video-player-close "video-runtime" (player))
+(declare-function video-player-duration "video-runtime" (player) t)
+(declare-function video-player-state "video-runtime" (player) t)
+(declare-function video-transport-attach "video-view" (player &rest keys))
+
+(defvar-local gecko-host--video-player nil
+  "The player of video.el's that stands for the video this page shows.")
+
+(defun gecko-host--video-control (name &rest data)
+  "Send the player of the video this page shows Gecko's message NAME with DATA."
+  (gecko-host--event "GeckoView:PictureInPicture:Control"
+                     `((name . ,name) (data . ,(or data (make-hash-table))))))
+
+(defun gecko-host--video-request (page operation argument)
+  "Pass video.el's OPERATION with ARGUMENT on to the video PAGE shows."
+  (when (buffer-live-p page)
+    (with-current-buffer page
+      (pcase operation
+        ('play (gecko-host--video-control "Play"))
+        ((or 'pause 'stop) (gecko-host--video-control "Pause"))
+        ('seek (gecko-host--video-control
+                "SetVideoTime"
+                `(scrubberPosition
+                  . ,(/ argument
+                        (video-player-duration gecko-host--video-player)))
+                `(wasPlaying
+                  . ,(gecko-host--bool
+                      (eq (video-player-state gecko-host--video-player)
+                          'playing)))))
+        ('volume (gecko-host--video-control "SetVolume" `(volume . ,argument)))
+        ('muted (gecko-host--video-control (if argument "Mute" "Unmute")))
+        ;; Gecko only has the one message for these.
+        ('subtitles (gecko-host--video-control "ToggleTextTracks"))))))
+
+(defun gecko-host--video-changed (name data)
+  "Take in Gecko's message NAME with DATA about the video this page shows."
+  (when gecko-host--video-player
+    (pcase name
+      ("Playing" (video-external-player-update gecko-host--video-player
+                                               :state 'playing))
+      ("Paused" (video-external-player-update gecko-host--video-player
+                                              :state 'paused))
+      ("Muting" (video-external-player-update gecko-host--video-player
+                                              :muted t))
+      ("Unmuting" (video-external-player-update gecko-host--video-player
+                                                :muted nil))
+      ("VolumeChange" (video-external-player-update
+                       gecko-host--video-player
+                       :volume (gethash "volume" data)))
+      ("SetTimestampAndScrubberPosition"
+       ;; "0:05 / 1:02:03"
+       (let ((duration (seq-reduce
+                        (lambda (seconds part)
+                          (+ (* 60 seconds) (string-to-number part)))
+                        (split-string
+                         (car (last (split-string (gethash "timestamp" data)
+                                                  " / ")))
+                         ":")
+                        0)))
+         (video-external-player-update
+          gecko-host--video-player
+          :duration duration
+          :position (* duration (gethash "scrubberPosition" data))))))))
+
+(defun gecko-host--video-controls ()
+  "Give the page of a video the transport commands of video.el, if there."
+  (when (require 'video nil t)
+    (let ((page (current-buffer)))
+      (setq gecko-host--video-player
+            (video-external-player-create
+             (lambda (operation argument)
+               (gecko-host--video-request page operation argument))))
+      (add-hook 'kill-buffer-hook
+                (lambda () (video-player-close gecko-host--video-player))
+                nil t)
+      (video-transport-attach gecko-host--video-player
+                              :quit-function #'gecko-host-picture-in-picture))))
 
 (defun gecko-host--filter (process chunk)
   (let ((lines (split-string (concat (process-get process 'pending) chunk)

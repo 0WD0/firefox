@@ -2105,7 +2105,7 @@ export class PictureInPictureChild extends JSWindowActorChild {
           return;
         }
 
-        if (this.constructor.videoIsMuted(video)) {
+        if (this.videoWrapper.isMuted(video)) {
           this.sendAsyncMessage("PictureInPicture:Muting");
         } else {
           this.sendAsyncMessage("PictureInPicture:Unmuting");
