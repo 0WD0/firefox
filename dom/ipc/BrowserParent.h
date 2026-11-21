@@ -368,7 +368,7 @@ class BrowserParent final : public PBrowserParent,
 
   mozilla::ipc::IPCResult RecvHostFieldLook(uint32_t aColor,
                                             uint32_t aBackground,
-                                            uint32_t aCaret);
+                                            uint32_t aCaret, bool aShows);
 
   mozilla::ipc::IPCResult RecvOnEventNeedingAckHandled(
       const EventMessage& aMessage, const uint32_t& aCompositionId);

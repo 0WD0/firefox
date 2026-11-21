@@ -338,11 +338,14 @@ class HostKeyboard final : public TextEventDispatcherListener {
   void Select(const emacs_field_select& aSelect);
   void Resync(const emacs_field_resync& aResync);
   void Picture(const emacs_field_picture& aPicture, int aFd);
-  // The colors of the field getting or having the focus.
-  void Look(uint32_t aColor, uint32_t aBackground, uint32_t aCaret) {
+  // The colors of the field getting or having the focus, and whether its
+  // text shows.
+  void Look(uint32_t aColor, uint32_t aBackground, uint32_t aCaret,
+            bool aShows) {
     mColor = aColor;
     mBackground = aBackground;
     mCaret = aCaret;
+    mShows = aShows;
   }
 
   NS_IMETHOD NotifyIME(TextEventDispatcher* aDispatcher,
@@ -384,6 +387,7 @@ class HostKeyboard final : public TextEventDispatcherListener {
   // Where the field is in its view and its colors, as the host was told.
   emacs_field_box mBox{};
   uint32_t mColor = 0, mBackground = 0, mCaret = 0;
+  bool mShows = true;
   // The page the host's picture of the field went to.
   RefPtr<dom::BrowserParent> mPictureTarget;
   // Edits the page refused change nothing it would tell of; this looks
@@ -740,8 +744,10 @@ void HostKeyboard::SendBox(HeadlessWidget* aWidget) {
   }
   const LayoutDeviceIntRect& rect = query.mReply->mRect;
   emacs_field_box box{EMACS_FIELD_BOX, mView, mGeneration, rect.x, rect.y};
-  box.width = rect.width;
-  box.height = rect.height;
+  if (mShows) {
+    box.width = rect.width;
+    box.height = rect.height;
+  }
   box.color = mColor;
   box.background = mBackground;
   box.caret = mCaret;
@@ -985,8 +991,9 @@ void HostSetInputContext(uint32_t aView, const InputContext& aContext,
   FrameChannel::Get().SendPacket(focus);
 }
 
-void HostSetFieldLook(uint32_t aColor, uint32_t aBackground, uint32_t aCaret) {
-  HostKeyboard::Get()->Look(aColor, aBackground, aCaret);
+void HostSetFieldLook(uint32_t aColor, uint32_t aBackground, uint32_t aCaret,
+                      bool aShows) {
+  HostKeyboard::Get()->Look(aColor, aBackground, aCaret, aShows);
 }
 
 void HostSetScreen(uint32_t aView, bool aFullscreen, bool aPointerLocked) {

@@ -2585,8 +2585,9 @@ mozilla::ipc::IPCResult BrowserParent::RecvNotifyIMEPositionChange(
 
 mozilla::ipc::IPCResult BrowserParent::RecvHostFieldLook(uint32_t aColor,
                                                          uint32_t aBackground,
-                                                         uint32_t aCaret) {
-  widget::HostSetFieldLook(aColor, aBackground, aCaret);
+                                                         uint32_t aCaret,
+                                                         bool aShows) {
+  widget::HostSetFieldLook(aColor, aBackground, aCaret, aShows);
   return IPC_OK();
 }
 
