@@ -915,7 +915,10 @@ page's caret and selection can do.")
   [remap evil-line] #'gecko-line
   [remap evil-line-or-visual-line] #'gecko-line)
 
-;; The actions Appkit's theme gives keys to.
+;; The actions Appkit's theme gives keys to.  Its keys for Evil come with
+;; appkit-evil, which the applications of Appkit load: here it is loaded
+;; where there is one, for a page to have them before any of those ran.
+(require 'appkit-evil nil t)
 (with-eval-after-load 'appkit-bindings
   (appkit-bindings-define 'gecko-mode-map 'read-only
                           'activate #'gecko-activate
