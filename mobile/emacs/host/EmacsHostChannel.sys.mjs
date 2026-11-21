@@ -341,10 +341,11 @@ export class EmacsHostChannel {
         const { browser } = this.#windows.get(`view:${message.id}`);
         const actor =
           browser.browsingContext.currentWindowGlobal.getActor("EmacsCommand");
+        const op = actor.ops[message.op];
         if (message.cb === undefined) {
-          actor.sendAsyncMessage(message.op, message);
+          op ? op(message) : actor.sendAsyncMessage(message.op, message);
         } else {
-          actor.sendQuery(message.op, message).then(
+          (op ? op(message) : actor.sendQuery(message.op, message)).then(
             data => this.#send({ t: "reply", cb: message.cb, ok: true, data }),
             error =>
               this.#send({ t: "reply", cb: message.cb, ok: false, data: `${error}` })

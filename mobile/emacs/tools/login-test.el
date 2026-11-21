@@ -72,11 +72,15 @@ ANSWER is the key for the question that follows."
   "Return steps that fill in the saved login of USER, the last one called NAME."
   `((nil . ,(lambda () (login-test--click 35)))
     (,(concat name ", offered") . ignore)
+    ;; As the user runs it, by name: the page has lost the keyboard to the
+    ;; minibuffer for a while by then.
+    (nil . ,(lambda ()
+              (setq unread-command-events (listify-key-sequence (kbd "M-x")))))
     (,name . ,(lambda ()
                 (setq unread-command-events
-                      (listify-key-sequence (concat user "\r")))
-                (with-current-buffer (login-test--buffer)
-                  (gecko-host-fill-login))))))
+                      (listify-key-sequence
+                       (kbd (format "gecko-host-fill-login RET %s RET"
+                                    user))))))))
 
 (defvar login-test--steps
   `(,@(login-test--submit "alice signs in" "alice" "secret1" ?y)

@@ -1548,11 +1548,6 @@ Gecko keeps the account in its profile; signed in, only say so."
 
 ;;;; Logins
 
-(defvar-local gecko-host--logins nil
-  "The saved logins Gecko offers for the field with the focus.
-A list (ID CALLBACK . OPTIONS): the prompt's name, Gecko's callback for
-the choice, and the options as GeckoViewAutocomplete gives them.")
-
 (defun gecko-host--answer (callback data)
   "Give Gecko's CALLBACK the answer DATA."
   (gecko-host--send `((t . "reply") (cb . ,callback) (ok . t) (data . ,data))))
@@ -1581,9 +1576,11 @@ to let it happen after all, and where it goes.")
      (let ((options (seq-filter (lambda (option)
                                   (zerop (logand (gethash "hint" option) 17)))
                                 (gethash "options" data))))
-       (if (not options)
-           (gecko-host--answer callback :null)
-         (setq gecko-host--logins `(,(gethash "id" data) ,callback . ,options))
+       ;; Gecko takes its offer back as soon as the field loses the
+       ;; keyboard, to the minibuffer say; the command asks for the logins
+       ;; itself.
+       (gecko-host--answer callback :null)
+       (when options
          (message (substitute-command-keys
                    "%d saved login%s for this field; \\[gecko-host-fill-login] fills one in")
                   (length options) (if (cdr options) "s" "")))))
@@ -1613,8 +1610,6 @@ question the user leaves or Gecko takes back, by default none."
 
 (defun gecko-host--dismiss (id)
   "Forget Gecko's prompt called ID, which Gecko took back."
-  (when (equal id (car gecko-host--logins))
-    (setq gecko-host--logins nil))
   (when (equal id (car gecko-host--blocked))
     (setq gecko-host--blocked nil))
   (setq gecko-host--questions
@@ -1928,21 +1923,18 @@ CALLBACK takes the devices it may use, or nothing."
               names logins)))
 
 (defun gecko-host-fill-login ()
-  "Fill in one of the saved logins Gecko offers for the field with the focus."
+  "Fill in one of the saved logins for the form of the field used last."
   (interactive)
   (with-current-buffer (or gecko-host--page (current-buffer))
-    (pcase-let* ((`(,_ ,callback . ,options)
-                  (or gecko-host--logins
-                      (user-error "No saved login is offered here")))
-                 (names (gecko-host--login-names
-                         (mapcar (lambda (option) (gethash "value" option))
-                                 options)))
-                 (name (if (cdr names)
-                           (completing-read "Login: " names nil t)
-                         (car names))))
-      (setq gecko-host--logins nil)
-      (gecko-host--answer
-       callback `((selection . ,(nth (seq-position names name) options)))))))
+    (let* ((logins (or (append (gecko-host--query "logins") nil)
+                       (user-error "No saved login goes with this page")))
+           (names (gecko-host--login-names logins))
+           (name (if (cdr names)
+                     (completing-read "Login: " names nil t)
+                   (car names))))
+      (gecko-host--page
+       "fillLogin"
+       `((guid . ,(gethash "guid" (nth (seq-position names name) logins))))))))
 
 (defun gecko-host--login-question (data)
   "Ask what Gecko's login manager asks in the prompt DATA; return the answer."
