@@ -2738,9 +2738,15 @@ void BrowserChild::ReportHostFieldLook() {
     return uint32_t(NS_GET_R(aColor)) << 16 | NS_GET_G(aColor) << 8 |
            NS_GET_B(aColor);
   };
-  (void)SendHostFieldLook(
-      rgb(frame->GetVisitedDependentColor(&nsStyleText::mColor)),
-      rgb(background), rgb(frame->GetCaretColorAt(0)));
+  // A field whose text does not show lies over what the page draws of it
+  // instead, as the single field of a code over its boxes does.
+  const nscolor color = frame->GetVisitedDependentColor(&nsStyleText::mColor);
+  bool shows = NS_GET_A(color) != 0;
+  for (nsIFrame* f = frame; shows && f; f = f->GetParent()) {
+    shows = f->StyleEffects()->mOpacity != 0.0f;
+  }
+  (void)SendHostFieldLook(rgb(color), rgb(background),
+                          rgb(frame->GetCaretColorAt(0)), shows);
 }
 
 mozilla::ipc::IPCResult BrowserChild::RecvNormalPriorityReplaceText(
