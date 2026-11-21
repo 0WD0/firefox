@@ -1,0 +1,1310 @@
+;;; gecko.el --- Gecko's pages in Emacs windows  -*- lexical-binding: t -*-
+
+;; This Source Code Form is subject to the terms of the Mozilla Public
+;; License, v. 2.0. If a copy of the MPL was not distributed with this
+;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "32.0") (evil "1.15.0"))
+
+;;; Commentary:
+
+;; Gecko's pages in an Emacs whose Wayland backend can show views: each
+;; of Gecko's sessions, a page, shows over the windows of a buffer of its
+;; own.  `gecko-browse' shows a URL in a new page, starting `gecko-program'
+;; with the browser profile in `gecko-profile-directory' the first time;
+;; killing a page's buffer closes it, and Gecko stops with the last one.
+;; Tests start a throwaway Gecko:
+;;
+;;     emacs -Q -L EVIL -L . -l gecko \
+;;       --eval '(gecko-demo "OBJDIR/dist/bin/gecko-emacs" "https://example.org")'
+;;
+;; A page is as large as the window that shows it live, and draws nothing
+;; while no window shows it.  The pointer over it is the page's without
+;; this file doing anything: Emacs passes it on by itself, and only tells
+;; us when a button goes down there, so that we select the window.
+;;
+;; Pages open others as Firefox's tabs do.  A link the page opens in a new
+;; window, or one clicked with a modifier or the middle button, gets a page
+;; of its own: `pop-to-buffer' shows it in the opener's window, with the
+;; category `gecko', when it opens in front, and in another window,
+;; with the category `gecko-popup', when it is a popup, which the page
+;; asked for with window features.  One that opens in the background is
+;; only a buffer until something shows it, which the echo area tells of as
+;; Firefox for Android does, and one opened as a new window gets a frame.  `gecko-open' loads a URL in the page, or switches to
+;; the page that shows it.
+;;
+;; The keyboard follows Evil's states:
+;;
+;; - Motion state browses, and pages begin in it: the page gets no keys,
+;;   and Evil's motions scroll it.  Escape goes to the page, to close what
+;;   it shows.  Evil's search finds text in the page, and entering insert
+;;   state goes into the field used last, or the first one in view.
+;; - Normal state has a caret in the page's text, as Vimium's caret mode
+;;   does: the character it is on, selected.  Evil's motions move it, from
+;;   where the user clicked or found text, or else from the text in view.
+;;   Yanking copies what a motion or a text object covers.  Escape goes
+;;   back to browsing.
+;; - Visual state is the page's selection: the motions extend it, by
+;;   whole lines too, and yanking copies it.  Selecting text with the
+;;   mouse enters it, and so does `evil-visual-char' when text is
+;;   selected; with none it enters normal state, for a place to select
+;;   from.  Leaving it, the selection is gone, and the state is the one
+;;   before.
+;; - Insert state gives the page every key but those of Evil's insert
+;;   state and the prefixes in `gecko-exceptions'.  Evil's insert
+;;   commands that edit text act on the page's field instead.
+;; - `gecko-direct' gives the page the whole keyboard, from Emacs's
+;;   C core, until a key bound to `gecko-leave-direct' in
+;;   `gecko-direct-map' is pressed.
+;;
+;; The page moves between them: a field the user focuses enters insert
+;; state, leaving it or loading another page returns to motion state, a
+;; fullscreen page is in insert state and a page that holds the pointer
+;; has the whole keyboard.
+;;
+;; This file is the pages, their keyboard and the channel to Gecko.  The
+;; rest is in files of their own, which this one loads:
+;;
+;; - gecko-field.el: the page's focused field as a buffer of Emacs's;
+;; - gecko-prompts.el: what pages ask the user;
+;; - gecko-permissions.el: what pages ask to be allowed;
+;; - gecko-logins.el: saved logins;
+;; - gecko-account.el: the Mozilla account and sync;
+;; - gecko-webauthn.el: security keys;
+;; - gecko-extensions.el: extensions;
+;; - gecko-video.el: a page's video in a page of its own.
+;;
+;; `gecko-follow-hint', `gecko-follow-hint-in-new-page',
+;; `gecko-follow-hint-in-background', `gecko-back',
+;; `gecko-forward', `gecko-open', `gecko-browse',
+;; `gecko-direct', `gecko-send-next-key',
+;; `gecko-leave-field', `gecko-edit-field',
+;; `gecko-picture-in-picture',
+;; `gecko-cancel-key' and the extension commands have no keys; the
+;; rest of the commands of a page are Appkit actions.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'dnd)
+(require 'subr-x)
+(require 'evil)
+
+(declare-function appkit-bindings-define "appkit-bindings" (keymap-symbol context &rest actions))
+(declare-function appkit-bindings-enable-evil "appkit-bindings" (keymap-symbol))
+(declare-function gecko--enter-field "gecko-field" ())
+(declare-function gecko--leave-field-frame "gecko-field" ())
+
+(defgroup gecko nil
+  "Gecko's pages in Emacs windows."
+  :group 'applications)
+
+(defcustom gecko-program "gecko-emacs"
+  "The Gecko `gecko-browse' starts, a file or a program on `exec-path'."
+  :type 'file)
+
+(defcustom gecko-profile-directory (locate-user-emacs-file "gecko/")
+  "Where Gecko keeps the browser profile: history, cookies, logins."
+  :type 'directory)
+
+(defconst gecko-settings
+  '((sessionContextId . :null) (unsafeSessionContextId . :null)
+    (userAgentOverride . :null) (userAgentMode . 0) (allowJavascript . t)
+    (displayMode . 0) (viewportMode . 0) (useTrackingProtection . :false)
+    (suspendMediaWhenInactive . :false))
+  "Session settings; see tools/host.py for why none may be left out.")
+
+(defconst gecko-modules
+  '((GeckoViewContent . t) (GeckoViewNavigation . t) (GeckoViewProgress . t)
+    (GeckoViewScroll . t) (GeckoViewSettings . t) (GeckoViewTab . t)
+    (GeckoViewPictureInPicture . t)))
+
+(defvar gecko--connection nil "The control channel to Gecko.")
+(defvar gecko--pages (make-hash-table :test #'equal)
+  "The buffers of Gecko's sessions, the pages, by session id.")
+(defvar gecko--last-page 0 "The number of the page whose id Emacs made last.")
+(defvar-local gecko--id nil
+  "The id of the page's session; in the copy of a field, of the field's page.")
+(defvar-local gecko--view nil
+  "The view number of the page's session, once it is open; in the copy of
+a field, of the field's page.")
+(defvar-local gecko--load nil
+  "What the page loads once its session is open, as GeckoView:LoadUri's data.")
+(defvar-local gecko--page nil
+  "In the copy of a field, the page whose field it is.")
+(defvar-local gecko--session-settings nil
+  "The settings of the page's session besides `gecko-settings', an alist.")
+(defvar-local gecko--size nil "The session's size as (WIDTH . HEIGHT).")
+(defvar-local gecko--active nil
+  "Whether the session draws, as a window shows it; `unknown' at first.")
+(defvar-local gecko--caret '(nil)
+  "What the page was last told of its caret, as (MODE . LINES).
+A page begins without one.")
+
+(defvar-local gecko--focused nil
+  "Whether the session has the keyboard; `unknown' at first.")
+(defvar gecko--callbacks (make-hash-table)
+  "Functions that wait for Gecko's reply, by callback number.
+Each takes the reply's data and whether it is a success.")
+(defvar gecko--last-callback 0)
+(defvar gecko--processes nil "Gecko and the server it connects to.")
+(defvar gecko--sockets nil "The directory of the session's sockets.")
+
+(defun gecko--send (message)
+  (process-send-string gecko--connection
+                       (concat (json-serialize message) "\n")))
+
+(defun gecko--event (event data)
+  "Send the page's session the GeckoView EVENT with DATA."
+  (gecko--send `((t . "event") (d . ,(concat "view:" gecko--id))
+                      (e . ,event) (data . ,data))))
+
+(defun gecko--reply (message data)
+  "Answer Gecko's MESSAGE, which waits for it, with DATA."
+  (gecko--send `((t . "reply") (cb . ,(gethash "cb" message)) (ok . t)
+                      (data . ,data))))
+
+;;;; The view
+
+(defun gecko--window ()
+  "Return the window that shows the page live, or nil.
+Of the windows that show its buffer, that is the one used last, as
+Emacs decides when it shows the view.  The others show the picture the
+view last had there."
+  (car (sort (get-buffer-window-list nil nil t)
+             :key #'window-use-time :reverse t)))
+
+(defun gecko--window-size ()
+  "Return (WIDTH . HEIGHT) of the page's window, or nil."
+  (when-let* ((window (gecko--window)))
+    (cons (window-body-width window t) (window-body-height window t))))
+
+(defun gecko--place (&rest _)
+  "Keep each page as large as its window, and drawing while it has one."
+  (let ((selected (window-buffer)))
+    ;; Editing the copy of its field is working in the page too.
+    (setq selected (or (buffer-local-value 'gecko--page selected) selected))
+    (dolist (page (hash-table-values gecko--pages))
+      (with-current-buffer page
+        (when gecko--view
+          (gecko--place-page (eq page selected)))))))
+
+(defun gecko--place-page (focused)
+  "Fit the page to its window, and give it the keyboard if FOCUSED."
+  (let ((size (gecko--window-size)))
+    (pcase size
+      ((and `(,width . ,height) (guard (not (equal size gecko--size))))
+       (setq gecko--size size)
+       ;; The view is the buffer's one character; redisplay puts it where
+       ;; that is.
+       (with-silent-modifications
+         (put-text-property (point-min) (point-max) 'display
+                            `(xwidget :view ,gecko--view
+                                      :width ,width :height ,height)))
+       (gecko--send `((t . "resize") (id . ,gecko--id)
+                           (width . ,width) (height . ,height)))))
+    (unless (eq (and size t) gecko--active)
+      (setq gecko--active (and size t))
+      (gecko--event "GeckoView:SetActive"
+                         `((active . ,(gecko--bool gecko--active))))))
+  (unless (eq focused gecko--focused)
+    (setq gecko--focused focused)
+    ;; The keyboard is no longer the page's when its window is not.
+    (unless focused
+      (gecko-leave-direct))
+    (gecko--event "GeckoView:SetFocused"
+                       `((focused . ,(gecko--bool focused))))))
+
+;;;; The keyboard
+
+(defcustom gecko-exceptions
+  '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "C-g")
+  "Keys that stay with Emacs in insert state, as for Ghostel's terminals."
+  :type '(repeat string))
+
+(defvar-local gecko--forwarding nil
+  "Non-nil in the session's buffer while its keys go to the page.")
+
+(defvar-local gecko--field nil
+  "What has the page's keyboard focus: nil, `text' or `password'.")
+(defvar-local gecko--field-insert nil
+  "Non-nil when insert state began because the user focused a field.")
+(defvar-local gecko--screen-state nil
+  "The Evil state to return to when the page leaves fullscreen.")
+(defvar-local gecko--direct nil
+  "Non-nil while the page has the whole keyboard; `auto' if it took it.")
+
+(defun gecko-key ()
+  "Give the page the key that ran this command, as it was typed.
+That is before Emacs dropped a shift it had no binding for, say."
+  (interactive)
+  (let ((keys (this-single-command-raw-keys)))
+    (wayland-view-send-key gecko--view (aref keys (1- (length keys))))))
+
+(defun gecko--keys (keys)
+  "Give the page the keys KEYS, a key description."
+  (seq-do (lambda (event) (wayland-view-send-key gecko--view event))
+          (key-parse keys)))
+
+(defun gecko-send-next-key ()
+  "Give the page the next key as it is."
+  (interactive)
+  (wayland-view-send-key gecko--view (read-event)))
+
+(defun gecko-insert-digraph ()
+  "Give the page the character of a digraph."
+  (interactive)
+  (wayland-view-send-key gecko--view (evil-read-digraph-char)))
+
+(defun gecko-paste-from-register (register)
+  "Give the page the text in REGISTER."
+  (interactive (list (read-char)))
+  (wayland-view-send-text gecko--view (evil-get-register register)))
+
+(defun gecko--bool (value)
+  (if value t :false))
+
+(defun gecko--page (op &optional fields)
+  "Carry out the operation OP in the page, with FIELDS, an alist.
+See EmacsCommand.sys.mjs for the operations."
+  (gecko--send `((t . "page") (id . ,gecko--id) (op . ,op) ,@fields)))
+
+(defun gecko--query (op &optional fields)
+  "Carry out the operation OP in the page and return its answer."
+  (let (answered answer)
+    (puthash (cl-incf gecko--last-callback)
+             (lambda (data _ok) (setq answered t answer data))
+             gecko--callbacks)
+    (gecko--page op `((cb . ,gecko--last-callback) ,@fields))
+    (with-timeout (2 (error "The page did not answer %s" op))
+      (while (not answered)
+        (accept-process-output gecko--connection 0.05)))
+    (if (eq answer :false) nil answer)))
+
+(defun gecko-command (command &optional count)
+  "Carry out the Gecko COMMAND, such as \"cmd_selectAll\", COUNT times.
+It acts where the page's own keys would."
+  (gecko--page "command" `((command . ,command) (count . ,(or count 1)))))
+
+;; Gecko's clipboard is its own memory.  What pages copy comes from there
+;; to the kill ring, or to the clipboard if it is an image, and what Emacs
+;; has goes there when a page is to read it.
+
+(defun gecko--selection-image (_selection _type value)
+  "Convert VALUE, an image a page copied, to what other programs take."
+  (and (eq (car-safe value) 'image/png) value))
+
+(add-to-list 'selection-converter-alist
+             '(image/png . gecko--selection-image))
+
+(defun gecko--clipboard ()
+  "Return what the clipboard has for a page, as fields of a message.
+That is its files, or else its image, or else the text `yank' inserts:
+the files and the image are what a page takes as attachments."
+  (let* ((targets (append (gui-get-selection 'CLIPBOARD 'TARGETS) nil))
+         (get (lambda (type)
+                (and (memq type targets)
+                     (let ((value (gui-get-selection 'CLIPBOARD type)))
+                       (and (stringp value) (not (string-empty-p value))
+                            value)))))
+         (files (seq-filter
+                 #'file-regular-p
+                 (delq nil (mapcar
+                            (lambda (uri)
+                              (and (string-prefix-p "file:" uri)
+                                   (dnd-get-local-file-name uri)))
+                            (split-string (or (funcall get 'text/uri-list) "")
+                                          "[\r\n\0]+" t))))))
+    (cond
+     (files `((files . ,(vconcat (mapcar #'expand-file-name files)))))
+     ((seq-some (lambda (type)
+                  (when-let* ((bytes (funcall get type)))
+                    `((image . ,(base64-encode-string bytes t))
+                      (type . ,(symbol-name type)))))
+                '(image/png image/jpeg image/webp image/gif image/bmp)))
+     (t `((text . ,(or (ignore-errors (current-kill 0 t)) "")))))))
+
+(defun gecko--send-clipboard ()
+  "Make Gecko's clipboard what Emacs's is, for the page to read."
+  (gecko--send `((t . "clipboard") ,@(gecko--clipboard))))
+
+(defun gecko-attach-clipboard ()
+  "Have the page paste the clipboard as it would on its own key for that.
+The page takes what it can use: the files or the image in the clipboard
+as attachments where it has a place for them, text into its field.  The
+commands that yank only ever insert text."
+  (interactive)
+  (gecko--send-clipboard)
+  (gecko-command "cmd_paste"))
+
+(defun gecko-scroll (unit count)
+  "Scroll the page COUNT UNITs, backward when COUNT is negative.
+UNIT is `line', `character' (sideways), `half' a page, `page' or `whole'
+to an end.  What scrolls is what can scroll that way nearest the focus."
+  (gecko--page "scroll" `((unit . ,(symbol-name unit))
+                               (forward . ,(gecko--bool (> count 0)))
+                               (count . ,(abs count)))))
+
+(defun gecko--scrolling (unit sign)
+  "Return a command that scrolls the page count UNITs, in the direction of SIGN."
+  (lambda (count)
+    (interactive "p")
+    (gecko-scroll unit (* sign count))))
+
+(defvar-keymap gecko-mode-map
+  :doc "Keymap of the session's buffer, in every state."
+  ;; A character the page did not get is not for the buffer either.
+  "<remap> <self-insert-command>" #'ignore
+  "<remap> <evil-force-normal-state>"
+  (lambda () (interactive) (gecko--keys "<escape>"))
+  "<remap> <evil-next-line>" (gecko--scrolling 'line 1)
+  "<remap> <evil-previous-line>" (gecko--scrolling 'line -1)
+  "<remap> <evil-forward-char>" (gecko--scrolling 'character 1)
+  "<remap> <evil-backward-char>" (gecko--scrolling 'character -1)
+  "<remap> <evil-scroll-down>" (gecko--scrolling 'half 1)
+  "<remap> <evil-scroll-up>" (gecko--scrolling 'half -1)
+  "<remap> <evil-scroll-page-down>" (gecko--scrolling 'page 1)
+  "<remap> <evil-scroll-page-up>" (gecko--scrolling 'page -1)
+  "<remap> <evil-goto-first-line>" (gecko--scrolling 'whole -1)
+  "<remap> <evil-goto-line>" (gecko--scrolling 'whole 1)
+  "<remap> <evil-search-forward>" #'gecko-find
+  "<remap> <evil-ex-search-forward>" #'gecko-find
+  "<remap> <evil-search-backward>" #'gecko-find-backward
+  "<remap> <evil-ex-search-backward>" #'gecko-find-backward
+  "<remap> <evil-search-next>" #'gecko-find-next
+  "<remap> <evil-ex-search-next>" #'gecko-find-next
+  "<remap> <evil-search-previous>" #'gecko-find-previous
+  "<remap> <evil-ex-search-previous>" #'gecko-find-previous
+  "<remap> <evil-insert>" #'gecko-insert
+  "<remap> <evil-append>" #'gecko-insert
+  "<remap> <evil-insert-line>" #'gecko-insert
+  "<remap> <evil-append-line>" #'gecko-insert
+  ;; Evil's insert commands, on the page's field.
+  "<remap> <evil-quoted-insert>" #'gecko-send-next-key
+  "<remap> <evil-insert-digraph>" #'gecko-insert-digraph
+  "<remap> <evil-paste-from-register>" #'gecko-paste-from-register
+  "<remap> <evil-delete-backward-word>"
+  (lambda () (interactive) (gecko--keys "C-<backspace>"))
+  "<remap> <evil-delete-back-to-indentation>"
+  (lambda () (interactive) (gecko--keys "S-<home> <backspace>"))
+  "<remap> <evil-delete-backward-char-and-join>"
+  (lambda () (interactive) (gecko--keys "<backspace>"))
+  ;; The page knows its own meaning for these.
+  "<remap> <evil-enter-replace-state>" #'gecko-key
+  "<remap> <evil-copy-from-above>" #'gecko-key
+  "<remap> <evil-copy-from-below>" #'gecko-key
+  "<remap> <evil-complete-next>" #'gecko-key
+  "<remap> <evil-complete-previous>" #'gecko-key
+  "<remap> <evil-shift-right-line>" #'gecko-key
+  "<remap> <evil-shift-left-line>" #'gecko-key
+  "<remap> <evil-paste-last-insertion>" #'gecko-key
+  "<remap> <evil-backward-word-begin>" #'gecko-key
+  "<remap> <evil-forward-word-begin>" #'gecko-key)
+
+(defconst gecko-function-keys
+  '(return tab backspace delete escape insert left right up down home end
+    prior next menu
+    f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12)
+  "Function keys the page gets in insert state.")
+
+(defconst gecko--function-key-modifiers
+  '(() (shift) (control) (meta) (control shift) (meta shift) (control meta))
+  "The modifiers that the page gets function keys with.")
+
+(defvar gecko-forward-map
+  (let ((map (make-sparse-keymap))
+        (exceptions (mapcar (lambda (key) (aref (key-parse key) 0))
+                            gecko-exceptions)))
+    (dolist (modifiers '(() (control) (meta) (control meta)))
+      (cl-loop for char from 32 to 126
+               for event = (event-convert-list `(,@modifiers ,char))
+               ;; C-[ is how a keymap spells meta.
+               unless (or (memq event exceptions) (eq event ?\C-\[))
+               do (define-key map (vector event) #'gecko-key)))
+    (dolist (modifiers gecko--function-key-modifiers)
+      (dolist (key gecko-function-keys)
+        (define-key map (vector (event-convert-list `(,@modifiers ,key)))
+                    #'gecko-key)))
+    (define-key map [remap self-insert-command] #'gecko-key)
+    map)
+  "Keys that go to the page in insert state.")
+
+(add-to-list 'minor-mode-map-alist
+             (cons 'gecko--forwarding gecko-forward-map))
+
+(defvar-keymap gecko-direct-map
+  :doc "Keys that take the keyboard back from the page.
+Bind `gecko-leave-direct' here; only single keys count.")
+
+(defvar gecko--direct-maps
+  `((gecko--direct . ,gecko-direct-map))
+  "Above Evil's maps, so that an exit key is never Evil's.")
+
+(defun gecko--forward ()
+  "Send keys to the page from now on."
+  (setq gecko--forwarding t))
+
+(defun gecko--stop-forwarding ()
+  "Stop sending keys to the page."
+  (setq gecko--forwarding nil))
+
+(defun gecko-direct (&optional auto)
+  "Give the page the whole keyboard.
+It keeps it until a key bound to `gecko-leave-direct' in
+`gecko-direct-map' is pressed.  AUTO says the page asked for it."
+  (interactive)
+  (let ((exits (cl-loop for keys in (where-is-internal
+                                     #'gecko-leave-direct
+                                     (list gecko-direct-map))
+                        when (= (length keys) 1) collect (aref keys 0))))
+    (unless exits
+      (user-error "No key in `gecko-direct-map' leaves direct input"))
+    (wayland-view-grab-keyboard gecko--view exits)
+    (setq gecko--direct (if auto 'auto t))
+    (force-mode-line-update t)))
+
+(defun gecko-leave-direct ()
+  "Take the keyboard back from the page."
+  (interactive)
+  (when gecko--direct
+    (wayland-view-grab-keyboard nil nil)
+    (setq gecko--direct nil)
+    (force-mode-line-update t)))
+
+;;;; Browsing
+
+(defvar-local gecko--url nil "The address of the page the session shows.")
+(defvar-local gecko--title nil "The title of the page the session shows.")
+(defvar-local gecko--search nil
+  "The last search in the page, as (TEXT . BACKWARD).")
+
+(defun gecko--select (&rest _)
+  "Give the page a caret in normal state and a selection in visual state.
+The page also hears whether the selection is of whole lines."
+  (let ((caret (cons (pcase evil-state
+                       ((or 'normal 'operator) "caret")
+                       ('visual "visual"))
+                     (and (evil-visual-state-p) (eq (evil-visual-type) 'line)))))
+    (unless (equal caret gecko--caret)
+      (setq gecko--caret caret)
+      (gecko--page "select"
+                        `(,@(and (car caret) `((mode . ,(car caret))))
+                          (lines . ,(gecko--bool (cdr caret))))))))
+
+(defun gecko--unselect ()
+  "Leave the page no selection, on the way out of visual state."
+  (gecko--page "collapse" '((start . :false))))
+
+(defvar gecko--extend nil
+  "Non-nil while motions extend the selection outside visual state.")
+
+(defvar gecko--motions nil "The commands that move the page's caret.")
+
+(defun gecko--moving (unit sign)
+  "Return a command that moves the page's caret count UNITs in the
+direction of SIGN, extending the selection in visual state."
+  (let ((command
+         (lambda (count)
+           (interactive "p")
+           (gecko--page
+            "move" `((unit . ,unit) (forward . ,(gecko--bool (> sign 0)))
+                     (extend . ,(gecko--bool (or gecko--extend
+                                                      (evil-visual-state-p))))
+                     (count . ,count))))))
+    (push command gecko--motions)
+    command))
+
+(defun gecko--object (unit &optional around)
+  "Select the UNIT at the page's caret; see EmacsCommand.sys.mjs."
+  (gecko--page "object" `((unit . ,unit) (around . ,(gecko--bool around)))))
+
+(defun gecko-inner-word ()
+  "Select the word at the page's caret."
+  (interactive)
+  (gecko--object "word"))
+
+(defun gecko-a-word ()
+  "Select the word at the page's caret and the space after it."
+  (interactive)
+  (gecko--object "word" t))
+
+(defun gecko-line ()
+  "Select the line the page's caret is in, as it is laid out."
+  (interactive)
+  (gecko--object "line"))
+
+(defun gecko-paragraph ()
+  "Select the block of text the page's caret is in."
+  (interactive)
+  (gecko--object "paragraph"))
+
+(defun gecko-exchange ()
+  "Go to the other end of the page's selection."
+  (interactive)
+  (gecko--page "exchange"))
+
+(defun gecko-caret ()
+  "Put a caret in the page's text, for Evil's motions to move."
+  (interactive)
+  (evil-normal-state))
+
+(defun gecko-visual ()
+  "Extend the text selected in the page, or put a caret in its text first.
+As in Vimium, there has to be a place to select from."
+  (interactive)
+  (if (gecko--query "selected")
+      (call-interactively #'evil-visual-char)
+    (evil-normal-state)))
+
+(defun gecko--copy ()
+  "Put the text selected in the page in the kill ring; leave the caret
+at its start."
+  (kill-new (or (gecko--query "selection") ""))
+  (gecko--page "collapse" '((start . t))))
+
+(defun gecko-yank-motion (count)
+  "Copy the page's text from the caret over the motion typed next, COUNT
+times, or the text object typed next."
+  (interactive "P")
+  (pcase-let ((`(,motion ,count)
+               (let ((keys (nth 2 (evil-extract-count (this-command-keys)))))
+                 (evil-with-state operator
+                   ;; The command's own keys again mean the line, as with
+                   ;; Evil's operators.
+                   (cl-loop for keys on (listify-key-sequence keys) do
+                            (define-key evil-operator-shortcut-map
+                                        (vconcat keys) #'evil-line-or-visual-line))
+                   (evil-read-motion nil (and count (prefix-numeric-value count)))))))
+    (let ((gecko--extend t))
+      (cond ((memq motion gecko--motions) (funcall motion (or count 1)))
+            ((memq motion '(gecko-inner-word gecko-a-word
+                            gecko-line gecko-paragraph))
+             (funcall motion))
+            (t (user-error "Not a motion in a page"))))
+    (gecko--copy)))
+
+(defun gecko-yank-line ()
+  "Copy the line of the page's text that the caret is on."
+  (interactive)
+  (gecko--object "line")
+  (gecko--copy))
+
+(defun gecko-yank ()
+  "Put the text selected in the page in the kill ring."
+  (interactive)
+  (gecko--copy)
+  (evil-exit-visual-state))
+
+(defun gecko-find (&optional backward)
+  "Find text in the page as it is typed, BACKWARD with a prefix argument.
+The match is selected, for visual state to start from; in normal state
+the caret goes to it."
+  (interactive "P")
+  (let* ((page (current-buffer))
+         (find (lambda (&rest _)
+                 (let ((text (minibuffer-contents-no-properties)))
+                   (with-current-buffer page
+                     (gecko--page "find" `((text . ,text)
+                                                (backward . ,(gecko--bool backward))
+                                                (again . :false)))))))
+         text)
+    (gecko--page "findBegin")
+    (unwind-protect
+        (setq text (minibuffer-with-setup-hook
+                       (lambda () (add-hook 'after-change-functions find nil t))
+                     (read-from-minibuffer (if backward "?" "/"))))
+      (gecko--page "findEnd" `((cancel . ,(gecko--bool (not text))))))
+    (gecko--found)
+    (setq gecko--search (cons text backward))))
+
+(defun gecko--found ()
+  "In normal state the caret goes to the match; elsewhere it stays selected."
+  (when (evil-normal-state-p)
+    (gecko--page "collapse" '((start . t)))))
+
+(defun gecko-find-backward ()
+  "Find text in the page backward as it is typed."
+  (interactive)
+  (gecko-find t))
+
+(defun gecko-find-next (count &optional reverse)
+  "Select the COUNTth next match of the last search, the other way with REVERSE."
+  (interactive "p")
+  (pcase-let ((`(,text . ,backward) gecko--search))
+    (unless text
+      (user-error "No search in this page yet"))
+    (dotimes (_ count)
+      (gecko--page "find" `((text . ,text)
+                                 (backward . ,(gecko--bool (xor backward reverse)))
+                                 (again . t))))
+    (gecko--found)))
+
+(defun gecko-find-previous (count)
+  "Select the COUNTth match of the last search, the other way."
+  (interactive "p")
+  (gecko-find-next count t))
+
+(defun gecko-insert ()
+  "Type into the page: into the field used last, or else the first in view."
+  (interactive)
+  (when (gecko--query "focusField")
+    (setq gecko--field-insert t))
+  (evil-insert-state)
+  (gecko--enter-field))
+
+(defcustom gecko-hint-chars "asdfghjkl"
+  "The characters that link hints are made of."
+  :type 'string)
+
+(defun gecko-follow-hint (&optional where)
+  "Label what can be clicked in the page, and click the one whose label is typed.
+WHERE, `foreground' or `background', opens a link in a new page instead."
+  (interactive)
+  (let* ((count (gecko--query "hints" `((chars . ,gecko-hint-chars))))
+         (length (if (zerop count) 0 (max 1 (ceiling (log count (length gecko-hint-chars))))))
+         (typed "")
+         picked)
+    (when (zerop count)
+      (user-error "Nothing to click in view"))
+    ;; Labels are all as long, so the last character picks.
+    (while (< (length typed) length)
+      (let ((char (read-char-exclusive (format "Hint: %s" typed))))
+        (unless (seq-contains-p gecko-hint-chars char)
+          (gecko--page "hintsClear")
+          (user-error "No such hint"))
+        (setq typed (concat typed (string char)))
+        (gecko--page "hintsFilter" `((typed . ,typed)))))
+    (setq picked (gecko--query "hintsPick"
+                                    `((label . ,typed)
+                                      ,@(and where `((where . ,(symbol-name where)))))))
+    (when picked
+      (setq gecko--field-insert t)
+      (evil-insert-state)
+      (gecko--enter-field))))
+
+(defun gecko-follow-hint-in-new-page ()
+  "Open the link whose label is typed in a new page, in front."
+  (interactive)
+  (gecko-follow-hint 'foreground))
+
+(defun gecko-follow-hint-in-background ()
+  "Open the link whose label is typed in a new page, behind this one."
+  (interactive)
+  (gecko-follow-hint 'background))
+
+(defun gecko-activate ()
+  "Do what Return does to what has the page's focus."
+  (interactive)
+  (gecko--keys "<return>"))
+
+(defun gecko-next-button (count)
+  "Move the page's focus COUNT places on, as Tab does."
+  (interactive "p")
+  (dotimes (_ count) (gecko--keys "<tab>")))
+
+(defun gecko-previous-button (count)
+  "Move the page's focus COUNT places back, as Shift-Tab does."
+  (interactive "p")
+  (dotimes (_ count) (gecko--keys "S-<tab>")))
+
+(defun gecko-copy-link ()
+  "Put the address of the page in the kill ring."
+  (interactive)
+  (kill-new gecko--url)
+  (message "%s" gecko--url))
+
+(defun gecko-back ()
+  "Go back in the session's history."
+  (interactive)
+  (gecko--event "GeckoView:GoBack" '((userInteraction . t))))
+
+(defun gecko-forward ()
+  "Go forward in the session's history."
+  (interactive)
+  (gecko--event "GeckoView:GoForward" '((userInteraction . t))))
+
+(defun gecko-reload ()
+  "Load the page again."
+  (interactive)
+  (gecko--event "GeckoView:Reload" '((flags . 0))))
+
+(defun gecko--page-showing (url)
+  "Return a page that shows URL, or nil."
+  (seq-find (lambda (page) (equal (buffer-local-value 'gecko--url page) url))
+            (hash-table-values gecko--pages)))
+
+(defun gecko--read-url (prompt &optional default)
+  "Read a URL with PROMPT, completing those of the pages."
+  (completing-read prompt
+                   (delete-dups (mapcar (lambda (page)
+                                          (buffer-local-value 'gecko--url page))
+                                        (hash-table-values gecko--pages)))
+                   nil nil nil nil default))
+
+(defun gecko-open (url)
+  "Show URL in this page, or switch to another page that shows it."
+  (interactive (list (gecko--read-url "Open: " gecko--url)))
+  (if-let* ((page (gecko--page-showing url))
+            ((not (eq page (current-buffer)))))
+      (pop-to-buffer-same-window page)
+    (gecko--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0)))))
+
+(defconst gecko--ignored-commands
+  '(;; Changes to text: the buffer's one character is not the page's.
+    evil-change evil-change-line evil-substitute evil-change-whole-line
+    evil-delete evil-delete-line evil-delete-char evil-delete-backward-char
+    evil-replace evil-replace-state evil-enter-replace-state
+    evil-insert-resume evil-insert-0-line
+    evil-open-below evil-open-above
+    evil-paste-after evil-paste-before
+    evil-paste-after-cursor-after evil-paste-before-cursor-after
+    evil-paste-pop evil-paste-pop-next
+    evil-join evil-join-whitespace evil-indent evil-undo evil-redo
+    evil-shift-left evil-shift-right evil-invert-char evil-invert-case
+    evil-downcase evil-upcase evil-rot13 evil-fill evil-fill-and-move
+    evil-ex-repeat-substitute evil-ex-repeat-global-substitute
+    evil-repeat evil-repeat-pop evil-repeat-pop-next evil-shell-command
+    ispell-word
+    evil-toggle-fold evil-open-fold evil-open-fold-rec evil-close-fold
+    evil-open-folds evil-close-folds
+    ;; The page's selection is one run of text, and browsing has none; the
+    ;; states that have one map these again.
+    evil-yank evil-yank-line evil-visual-block evil-visual-restore
+    evil-visual-exchange-corners
+    ;; Motions the page's caret has no like of, or browsing has no caret
+    ;; for; the states that have one map those it can do again.
+    evil-forward-word-begin evil-forward-WORD-begin
+    evil-forward-word-end evil-forward-WORD-end
+    evil-backward-word-begin evil-backward-WORD-begin
+    evil-backward-word-end evil-backward-WORD-end
+    evil-find-char evil-find-char-backward
+    evil-find-char-to evil-find-char-to-backward
+    evil-repeat-find-char evil-repeat-find-char-reverse
+    evil-end-of-line evil-beginning-of-line evil-first-non-blank
+    evil-beginning-of-visual-line evil-end-of-visual-line
+    evil-first-non-blank-of-visual-line evil-last-non-blank
+    evil-middle-of-visual-line evil-percentage-of-line
+    evil-goto-char evil-goto-column
+    evil-forward-paragraph evil-backward-paragraph
+    evil-forward-sentence-begin evil-backward-sentence-begin
+    evil-forward-section-begin evil-forward-section-end
+    evil-backward-section-begin evil-backward-section-end
+    evil-next-close-paren evil-previous-open-paren
+    evil-next-close-brace evil-previous-open-brace evil-jump-item
+    evil-next-line-first-non-blank evil-next-line-1-first-non-blank
+    evil-previous-line-first-non-blank
+    evil-window-top evil-window-middle evil-window-bottom
+    evil-goto-mark evil-goto-mark-line evil-set-marker
+    evil-next-mark evil-next-mark-line
+    evil-previous-mark evil-previous-mark-line
+    evil-goto-last-change evil-goto-last-change-reverse
+    evil-next-flyspell-error evil-prev-flyspell-error
+    evil-lookup evil-goto-definition evil-jump-to-tag
+    evil-next-match evil-previous-match
+    evil-search-word-forward evil-ex-search-word-forward
+    evil-search-word-backward evil-ex-search-word-backward
+    evil-search-unbounded-word-forward evil-ex-search-unbounded-word-forward
+    evil-search-unbounded-word-backward evil-ex-search-unbounded-word-backward
+    ;; Scrolling that puts a line of text somewhere.
+    evil-scroll-left evil-scroll-right
+    evil-scroll-start-column evil-scroll-end-column
+    evil-scroll-top-line-to-bottom evil-scroll-bottom-line-to-top
+    evil-scroll-line-to-top evil-scroll-line-to-top-first-non-blank
+    evil-scroll-line-to-center evil-scroll-line-to-center-first-non-blank
+    evil-scroll-line-to-bottom evil-scroll-line-to-bottom-first-non-blank
+    ;; Text objects of source text.
+    evil-inner-word evil-inner-WORD evil-a-word evil-a-WORD
+    evil-inner-symbol evil-a-symbol
+    evil-inner-sentence evil-a-sentence
+    evil-inner-paragraph evil-a-paragraph
+    evil-inner-double-quote evil-a-double-quote
+    evil-inner-single-quote evil-a-single-quote
+    evil-inner-back-quote evil-a-back-quote
+    evil-inner-paren evil-a-paren evil-inner-bracket evil-a-bracket
+    evil-inner-curly evil-a-curly evil-inner-angle evil-an-angle
+    evil-inner-tag evil-a-tag)
+  "Evil commands that mean nothing in a page as it is browsed.
+They would act on the buffer's one character; as in video.el, they are
+remapped as one policy.  Normal and visual state map again what the
+page's caret and selection can do.")
+
+;; Motion state's map is what normal and visual state fall back to, so
+;; what is ignored here is ignored in them too, unless they say otherwise.
+(dolist (command gecko--ignored-commands)
+  (evil-define-key* 'motion gecko-mode-map
+    (vector 'remap command) #'ignore))
+
+;; Browsing has no state of Evil's to return to but motion state, whose
+;; map lacks these keys of normal state.
+(evil-define-key* 'motion gecko-mode-map
+  [escape] (lambda () (interactive) (gecko--keys "<escape>"))
+  "i" #'gecko-insert
+  "a" #'gecko-insert
+  "I" #'gecko-insert
+  "A" #'gecko-insert
+  [remap evil-visual-char] #'gecko-visual
+  ;; Evil's scrolling that a page has the like of.
+  [remap evil-scroll-line-down] (gecko--scrolling 'line 1)
+  [remap evil-scroll-line-up] (gecko--scrolling 'line -1)
+  [remap evil-next-visual-line] (gecko--scrolling 'line 1)
+  [remap evil-previous-visual-line] (gecko--scrolling 'line -1)
+  [remap evil-scroll-column-right] (gecko--scrolling 'character 1)
+  [remap evil-scroll-column-left] (gecko--scrolling 'character -1))
+
+(evil-define-key* 'insert gecko-mode-map
+  [remap evil-normal-state] #'evil-motion-state)
+
+;; Evil's motions move the page's caret in normal state, and its selection
+;; in visual state; operator state reads them for normal state, and looks
+;; in motion state's map before normal state's.
+(let ((motions
+       `(([remap evil-forward-char] ,(gecko--moving "character" 1))
+         ([remap evil-backward-char] ,(gecko--moving "character" -1))
+         ([remap evil-forward-word-begin] ,(gecko--moving "wordStart" 1))
+         ([remap evil-forward-WORD-begin] ,(gecko--moving "wordStart" 1))
+         ([remap evil-forward-word-end] ,(gecko--moving "word" 1))
+         ([remap evil-forward-WORD-end] ,(gecko--moving "word" 1))
+         ([remap evil-backward-word-begin] ,(gecko--moving "word" -1))
+         ([remap evil-backward-WORD-begin] ,(gecko--moving "word" -1))
+         ([remap evil-next-line] ,(gecko--moving "line" 1))
+         ([remap evil-previous-line] ,(gecko--moving "line" -1))
+         ([remap evil-next-visual-line] ,(gecko--moving "line" 1))
+         ([remap evil-previous-visual-line] ,(gecko--moving "line" -1))
+         ([remap evil-end-of-line] ,(gecko--moving "lineEdge" 1))
+         ([remap evil-beginning-of-line] ,(gecko--moving "lineEdge" -1))
+         ([remap evil-first-non-blank] ,(gecko--moving "lineEdge" -1))
+         ;; The page's lines are the ones it shows.
+         ([remap evil-end-of-visual-line] ,(gecko--moving "lineEdge" 1))
+         ([remap evil-last-non-blank] ,(gecko--moving "lineEdge" 1))
+         ([remap evil-beginning-of-visual-line]
+          ,(gecko--moving "lineEdge" -1))
+         ([remap evil-first-non-blank-of-visual-line]
+          ,(gecko--moving "lineEdge" -1))
+         ([remap evil-forward-paragraph] ,(gecko--moving "paragraph" 1))
+         ([remap evil-backward-paragraph] ,(gecko--moving "paragraph" -1))
+         ([remap evil-scroll-page-down] ,(gecko--moving "page" 1))
+         ([remap evil-scroll-page-up] ,(gecko--moving "page" -1))
+         ([remap evil-goto-line] ,(gecko--moving "whole" 1))
+         ([remap evil-goto-first-line] ,(gecko--moving "whole" -1)))))
+  (dolist (state '(normal visual operator))
+    (pcase-dolist (`(,key ,command) motions)
+      (evil-define-key* state gecko-mode-map key command))))
+
+(evil-define-key* 'normal gecko-mode-map
+  [remap evil-force-normal-state] #'evil-motion-state
+  [remap evil-yank] #'gecko-yank-motion
+  [remap evil-yank-line] #'gecko-yank-line)
+
+(evil-define-key* 'visual gecko-mode-map
+  [remap evil-yank] #'gecko-yank
+  [remap evil-yank-line] #'gecko-yank
+  [remap exchange-point-and-mark] #'gecko-exchange
+  [remap evil-visual-exchange-corners] #'gecko-exchange)
+
+;; Evil's text objects, where the page has the like.
+(evil-define-key* '(operator visual) gecko-mode-map
+  [remap evil-inner-word] #'gecko-inner-word
+  [remap evil-inner-WORD] #'gecko-inner-word
+  [remap evil-a-word] #'gecko-a-word
+  [remap evil-a-WORD] #'gecko-a-word
+  [remap evil-inner-symbol] #'gecko-inner-word
+  [remap evil-a-symbol] #'gecko-a-word
+  [remap evil-inner-paragraph] #'gecko-paragraph
+  [remap evil-a-paragraph] #'gecko-paragraph
+  [remap evil-line] #'gecko-line
+  [remap evil-line-or-visual-line] #'gecko-line)
+
+;; The actions Appkit's theme gives keys to.
+(with-eval-after-load 'appkit-bindings
+  (appkit-bindings-define 'gecko-mode-map 'read-only
+                          'activate #'gecko-activate
+                          'refresh #'gecko-reload
+                          'next-button #'gecko-next-button
+                          'previous-button #'gecko-previous-button
+                          'copy-link #'gecko-copy-link
+                          'attach-clipboard #'gecko-attach-clipboard
+                          'history-older #'gecko-back
+                          'history-newer #'gecko-forward)
+  (appkit-bindings-enable-evil 'gecko-mode-map))
+
+;;;; What the page does
+
+(defun gecko--focus (editable change user)
+  "Follow the page's keyboard focus into and out of fields."
+  (setq gecko--field editable)
+  ;; A click in the field a script focused counts as the user's choice.
+  (cond ((and editable user (not (eq change 'lost)) (not gecko--direct))
+         (setq gecko--field-insert t)
+         (evil-insert-state)
+         (gecko--enter-field))
+        ;; Focus passes through nothing on its way from one element to
+        ;; another; only where it stays counts.
+        ((and gecko--field-insert (not editable))
+         (run-with-timer 0.1 nil #'gecko--left-field (current-buffer)))))
+
+(defun gecko--left-field (page)
+  "Return PAGE to motion state if the field insert state was for has no focus."
+  (when (buffer-live-p page)
+    (with-current-buffer page
+      (when (and gecko--field-insert (not gecko--field))
+        (setq gecko--field-insert nil)
+        (gecko--leave-field-frame)
+        (when (evil-insert-state-p)
+          (evil-motion-state))))))
+
+(defun gecko--screen (fullscreen locked)
+  "Follow the page into and out of fullscreen and holding the pointer."
+  (cond ((and fullscreen (not gecko--screen-state))
+         (setq gecko--screen-state evil-state)
+         (evil-insert-state))
+        ((and (not fullscreen) gecko--screen-state)
+         (evil-change-state gecko--screen-state)
+         (setq gecko--screen-state nil)))
+  (cond ((and locked (not gecko--direct))
+         (condition-case nil
+             (gecko-direct 'auto)
+           (user-error
+            (message "The page holds the pointer; bind a key to leave \
+direct input to give it the keyboard"))))
+        ((and (not locked) (eq gecko--direct 'auto))
+         (gecko-leave-direct))))
+
+(defun gecko--view-page (view)
+  "Return the page whose session's view is VIEW, or nil."
+  (seq-find (lambda (page) (eql (buffer-local-value 'gecko--view page) view))
+            (hash-table-values gecko--pages)))
+
+(defvar gecko--view-handlers
+  '((focus . gecko--focus) (screen . gecko--screen))
+  "What follows each kind of event of a page's view but a button press.
+Functions of the event's arguments, called in the page's buffer; see
+`wayland-view-listen'.")
+
+(defun gecko-view-event (event)
+  "Follow what happens in the view of a page."
+  (interactive "e")
+  (pcase-let ((`(xwidget-event ,kind ,view . ,arguments) event))
+    (when-let* ((page (gecko--view-page view)))
+      (with-current-buffer page
+        (pcase kind
+          ('press
+           ;; A click in the field gives it back, as its focus event says.
+           (gecko--leave-field-frame)
+           (when-let* ((window (gecko--window)))
+             (select-window window)))
+          (_ (apply (alist-get kind gecko--view-handlers) arguments)))))))
+
+(define-key special-event-map [xwidget-event] #'gecko-view-event)
+
+(defvar gecko--mode-line '((gecko--direct " Direct"))
+  "What the mode line of a page says after the mode's name.")
+
+(define-derived-mode gecko-mode fundamental-mode "Gecko"
+  "Major mode of the buffer whose window shows a Gecko session."
+  ;; The buffer's one character becomes the view once the session is open.
+  ;; Not whitespace, which Evil cleans up after insert state.
+  (insert "\N{OBJECT REPLACEMENT CHARACTER}")
+  (set-buffer-modified-p nil)
+  (setq buffer-read-only t
+        cursor-type nil
+        mode-line-process '("" gecko--mode-line))
+  (setq emulation-mode-map-alists
+        (cons 'gecko--direct-maps
+              (delq 'gecko--direct-maps emulation-mode-map-alists)))
+  (add-hook 'kill-buffer-hook #'gecko--close nil t)
+  (add-hook 'evil-insert-state-entry-hook #'gecko--forward nil t)
+  (add-hook 'evil-insert-state-exit-hook #'gecko--stop-forwarding nil t)
+  (dolist (hook '(evil-motion-state-entry-hook evil-normal-state-entry-hook
+                  evil-visual-state-entry-hook evil-insert-state-entry-hook
+                  ;; Visual state changes between characters and lines
+                  ;; within itself.
+                  post-command-hook))
+    (add-hook hook #'gecko--select nil t))
+  (add-hook 'evil-visual-state-exit-hook #'gecko--unselect nil t))
+
+(evil-set-initial-state 'gecko-mode 'motion)
+
+;;;; The channel
+
+(defun gecko--request (event data function)
+  "Send Gecko's runtime the GeckoView EVENT with DATA.
+FUNCTION gets the answer and whether it is a success."
+  (unless (process-live-p gecko--connection)
+    (user-error "Gecko is not running"))
+  (puthash (cl-incf gecko--last-callback) function gecko--callbacks)
+  (gecko--send `((t . "event") (d . "") (e . ,event) (data . ,data)
+                      (cb . ,gecko--last-callback))))
+
+(defun gecko--answer (callback data)
+  "Give Gecko's CALLBACK the answer DATA."
+  (gecko--send `((t . "reply") (cb . ,callback) (ok . t) (data . ,data))))
+
+(defun gecko--message-page (message)
+  "Return the page MESSAGE is about, or nil."
+  (gethash (or (gethash "id" message)
+               (string-remove-prefix "view:" (gethash "d" message "")))
+           gecko--pages))
+
+(defconst gecko--where
+  '((2 . popup) (5 . background))
+  "Where a new page goes, by the nsIBrowserDOMWindow OPEN_* Gecko asks
+for; elsewhere it goes in front.")
+
+(defun gecko--receive (message)
+  (let ((page (gecko--message-page message))
+        (data (gethash "data" message)))
+    (pcase (gethash "t" message)
+      ;; What a page said on its way out is moot.
+      ((guard (and (not page) (or (gethash "id" message)
+                                  (string-prefix-p "view:" (gethash "d" message ""))))))
+      ("opened"
+       (with-current-buffer page
+         (setq gecko--view (gethash "view" message)
+               gecko--size nil
+               gecko--active 'unknown
+               gecko--focused 'unknown))
+       (gecko--place))
+      ("clipboard"
+       ;; An image is no text to yank; it only goes to the clipboard.
+       (if-let* ((png (gethash "png" message)))
+           (gui-backend-set-selection
+            'CLIPBOARD (cons 'image/png (base64-decode-string png)))
+         (kill-new (gethash "text" message))))
+      ("reply"
+       (let* ((number (gethash "cb" message))
+              (function (gethash number gecko--callbacks)))
+         (remhash number gecko--callbacks)
+         (funcall function data (eq (gethash "ok" message) t))))
+      ("event"
+       (gecko--receive-event (gethash "e" message) page data message)))))
+
+(defvar gecko--handlers (make-hash-table :test #'equal)
+  "The functions that follow each of Gecko's events, by the event's name.")
+
+(defun gecko--on (events function)
+  "Have FUNCTION follow Gecko's EVENTS, the name of one or a list of them.
+It gets the event's name, its data and the whole message, in the buffer
+of the event's page unless the event is of Gecko's runtime."
+  (dolist (event (ensure-list events))
+    (let ((functions (gethash event gecko--handlers)))
+      (unless (member function functions)
+        (puthash event `(,@functions ,function) gecko--handlers)))))
+
+(defun gecko--receive-event (event page data message)
+  "Follow Gecko's EVENT with DATA, of PAGE or of Gecko's runtime when nil.
+MESSAGE is the whole message."
+  (dolist (function (gethash event gecko--handlers))
+    (if page
+        (with-current-buffer page (funcall function event data message))
+      (funcall function event data message))))
+
+(gecko--on "GeckoView:PageTitleChanged"
+           (lambda (_event data _message)
+             (setq gecko--title (gethash "title" data))
+             (gecko--rename)))
+(gecko--on "GeckoView:LocationChange"
+           (lambda (_event data _message)
+             (setq gecko--url (gethash "uri" data))
+             (gecko--rename)))
+;; Gecko loads it.
+(gecko--on "GeckoView:OnLoadRequest"
+           (lambda (_event _data message) (gecko--reply message :false)))
+(gecko--on "GeckoView:OnNewSession"
+           (lambda (_event data message)
+             (gecko--new-page (alist-get (gethash "where" data) gecko--where
+                                         'foreground)
+                              (gethash "newSessionId" data) nil (current-buffer)
+                              (gethash "uri" data))
+             (gecko--reply message t)))
+(gecko--on "Emacs:OpenLink"
+           (lambda (_event data _message)
+             (gecko--new-page (intern (gethash "where" data)) nil
+                              `((uri . ,(gethash "uri" data)) (flags . 0)
+                                (referrerSessionId . ,gecko--id))
+                              (current-buffer) (gethash "uri" data))))
+;; Text the mouse selected is a selection as any other, and a click that
+;; drops it ends visual state.
+(gecko--on "Emacs:Selection"
+           (lambda (_event data _message)
+             (if (eq (gethash "on" data) t)
+                 (when (memq evil-state '(motion normal)) (evil-visual-state))
+               (when (evil-visual-state-p) (evil-exit-visual-state)))))
+(gecko--on "GeckoView:DOMWindowClose"
+           (lambda (&rest _) (kill-buffer)))
+;; A page comes to the front when its notification is clicked; what else
+;; may is Gecko's to decide (dom.disable_window_flip).
+(gecko--on "GeckoView:FocusRequest"
+           (lambda (&rest _)
+             (run-at-time 0 nil #'gecko--front (current-buffer))))
+;; A new page has no field the user chose.
+(gecko--on "GeckoView:PageStart"
+           (lambda (&rest _)
+             (setq gecko--field-insert nil)
+             (when (and (evil-insert-state-p) (not gecko--screen-state))
+               (evil-motion-state))))
+
+(defun gecko--front (page)
+  "Show PAGE and select its window."
+  (when (buffer-live-p page)
+    (if-let* ((window (get-buffer-window page t)))
+        (progn (select-frame-set-input-focus (window-frame window))
+               (select-window window))
+      (pop-to-buffer-same-window page))))
+
+(defvar-local gecko--name-function
+  (lambda ()
+    (format "*gecko: %s*" (if (member gecko--title '(nil "")) gecko--url
+                            gecko--title)))
+  "Returns the name of the page's buffer: after its title, or its address
+until it has one.")
+
+(defun gecko--rename ()
+  (rename-buffer (funcall gecko--name-function) t))
+
+(defun gecko--filter (process chunk)
+  (let ((lines (split-string (concat (process-get process 'pending) chunk)
+                             "\n")))
+    (process-put process 'pending (car (last lines)))
+    (dolist (line (butlast lines))
+      (gecko--receive (json-parse-string line)))))
+
+(defun gecko--new-page (where &optional id load opener url)
+  "Make a page for the session ID, a new one by default, and show it WHERE.
+WHERE is `foreground', `background', `popup' or `window'; OPENER is the
+page it comes from, whose window it shows in when in front.  A page in
+the background is only told of, by URL, the address it opens.  Once its
+session is open, the page loads LOAD, GeckoView:LoadUri's data.  Return
+the page."
+  (let ((page (generate-new-buffer "*gecko*")))
+    (with-current-buffer page
+      (gecko-mode)
+      (setq gecko--id (or id (format "s%d" (cl-incf gecko--last-page)))
+            gecko--load load))
+    (puthash (buffer-local-value 'gecko--id page) page gecko--pages)
+    (if (eq where 'background)
+        (message "Opened %s in the background" url)
+      (when-let* ((window (and (buffer-live-p opener)
+                               (with-current-buffer opener (gecko--window)))))
+        (gecko--leave-field-frame)
+        (select-window window))
+      (pop-to-buffer page (pcase where
+                            ('foreground '((display-buffer-same-window)
+                                           (category . gecko)))
+                            ('popup '(nil (category . gecko-popup)))
+                            ('window '((display-buffer-pop-up-frame)
+                                       (category . gecko))))))
+    (when (process-live-p gecko--connection)
+      (gecko--open-session page))
+    page))
+
+(defun gecko--open-session (page)
+  "Open the session of PAGE, as large as its window or the selected one."
+  (with-current-buffer page
+    (pcase-let ((`(,width . ,height)
+                 (or (gecko--window-size)
+                     (cons (window-body-width nil t) (window-body-height nil t)))))
+      (gecko--send `((t . "open") (id . ,gecko--id)
+                          (width . ,width) (height . ,height)
+                          (initData
+                           . ((settings
+                               . (,@gecko-settings
+                                  ,@gecko--session-settings))
+                              (modules . ,gecko-modules))))))
+    (when gecko--load
+      (gecko--event "GeckoView:LoadUri" gecko--load)
+      (setq gecko--load nil))))
+
+(defun gecko--close ()
+  "Close the page's session; Gecko stops with the last page."
+  (remhash gecko--id gecko--pages)
+  (when (process-live-p gecko--connection)
+    (gecko--send `((t . "close") (id . ,gecko--id))))
+  (when (hash-table-empty-p gecko--pages)
+    (gecko--quit)))
+
+(defun gecko--start (binary profile)
+  "Start the Gecko BINARY with the browser profile in PROFILE, or a throwaway one."
+  (let* ((program (or (executable-find binary)
+                      (user-error "No Gecko at %s" binary)))
+         (directory (make-temp-file "gecko-" t))
+         (control (expand-file-name "host.sock" directory))
+         (frames (expand-file-name "frames.sock" directory))
+         (profile (or profile (expand-file-name "profile" directory))))
+    (make-directory profile t)
+    (setq gecko--sockets directory)
+    (wayland-view-listen frames)
+    (push (make-network-process
+           :name "gecko-channel" :family 'local :service control :server t
+           :coding 'utf-8 :noquery t :filter #'gecko--filter
+           :log (lambda (_server connection _message)
+                  (setq gecko--connection connection)
+                  ;; The pages made before Gecko came.
+                  (mapc #'gecko--open-session
+                        (hash-table-values gecko--pages))))
+          gecko--processes)
+    (let ((process-environment
+           `(,(concat "EMACS_GECKO_SOCKET=" control)
+             ,(concat "EMACS_GECKO_FRAMES=" frames)
+             "MOZ_HEADLESS=1" ,@process-environment)))
+      (push (make-process :name "gecko" :buffer "*gecko-output*" :noquery t
+                          :command (list program
+                                         "--profile" (expand-file-name profile)
+                                         "--no-remote")
+                          :sentinel #'gecko--exited)
+            gecko--processes))
+    (add-hook 'window-state-change-functions #'gecko--place)))
+
+(defun gecko-demo (binary url &optional profile)
+  "Start the Gecko BINARY and show URL in the selected window.
+Gecko keeps its browser profile in PROFILE, by default a throwaway one."
+  (gecko--start binary profile)
+  (gecko--new-page 'foreground nil `((uri . ,url) (flags . 0))))
+
+(defun gecko--exited (process _event)
+  "Close the pages of the Gecko PROCESS, which ended."
+  (unless (process-live-p process)
+    (message "Gecko exited: %s" (string-trim (process-status process)))
+    (mapc #'kill-buffer (hash-table-values gecko--pages))
+    (gecko--quit)))
+
+(defvar gecko--quit-hook nil "Run as Gecko stops.")
+
+(defun gecko--quit ()
+  "Stop Gecko and forget its pages."
+  (remove-hook 'window-state-change-functions #'gecko--place)
+  (dolist (process (cons gecko--connection gecko--processes))
+    (when (process-live-p process)
+      (set-process-sentinel process #'ignore)
+      (delete-process process)))
+  (run-hooks 'gecko--quit-hook)
+  (when gecko--sockets
+    (delete-directory gecko--sockets t))
+  (setq gecko--connection nil gecko--processes nil
+        gecko--sockets nil))
+
+;;;###autoload
+(defun gecko-browse (url &rest _)
+  "Show URL in a new page in front, starting Gecko for it first if need be.
+Typed, a URL that a page shows already switches to it.  It takes the
+arguments of `browse-url-browser-function'."
+  (interactive (list (gecko--read-url "Browse: " (thing-at-point 'url))))
+  (if-let* (((called-interactively-p 'any))
+            (page (gecko--page-showing url)))
+      (pop-to-buffer-same-window page)
+    (unless gecko--processes
+      (gecko--start gecko-program gecko-profile-directory))
+    (gecko--new-page 'foreground nil `((uri . ,url) (flags . 0)))))
+
+(provide 'gecko)
+
+(require 'gecko-field)
+(require 'gecko-prompts)
+(require 'gecko-permissions)
+(require 'gecko-logins)
+(require 'gecko-account)
+(require 'gecko-webauthn)
+(require 'gecko-extensions)
+(require 'gecko-video)
+
+;;; gecko.el ends here

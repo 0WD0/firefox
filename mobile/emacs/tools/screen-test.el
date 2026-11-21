@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on screen-test.html, in
+;; Load this in an Emacs that runs `gecko-demo' on screen-test.html, in
 ;; a compositor of its own, as check.py does.  It clicks the page's button
 ;; with wlrctl and writes what the page and Emacs made of each step to the
 ;; file `screen-test-out'.
@@ -21,7 +21,7 @@
 (defvar screen-test--results nil)
 
 (defun screen-test--buffer ()
-  (gethash "s1" gecko-host--pages))
+  (gethash "s1" gecko--pages))
 
 (defun screen-test--page (name)
   "Return the page's state NAME, which it shows in its title."

@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on login-test.html,
+;; Load this in an Emacs that runs `gecko-demo' on login-test.html,
 ;; served over HTTP as Gecko keeps no logins for files.  Like
 ;; input-test.el it clicks and types with wlrctl in a compositor of its
 ;; own, a step at a time, answers
@@ -25,19 +25,19 @@
 (defvar login-test--answer nil "The key that answers the next question.")
 (defvar login-test--results nil)
 
-(setopt gecko-host-field-in-page nil)
+(setopt gecko-field-in-page nil)
 
-(advice-add 'gecko-host--prompt :before
+(advice-add 'gecko--prompt :before
             (lambda (data _callback)
               (push (list (gethash "type" data) (gethash "username" data)
                           (gethash "change" data)
                           (length (gethash "options" data)))
                     login-test--asked)))
-(advice-add 'gecko-host--question :before
+(advice-add 'gecko--login-question :before
             (lambda (&rest _)
               (setq unread-command-events (list login-test--answer))))
 
-(defun login-test--buffer () (gethash "s1" gecko-host--pages))
+(defun login-test--buffer () (gethash "s1" gecko--pages))
 
 (defun login-test--wlrctl (&rest arguments)
   (apply #'call-process "wlrctl" nil nil nil
@@ -79,7 +79,7 @@ ANSWER is the key for the question that follows."
     (,name . ,(lambda ()
                 (setq unread-command-events
                       (listify-key-sequence
-                       (kbd (format "gecko-host-fill-login RET %s RET"
+                       (kbd (format "gecko-fill-login RET %s RET"
                                     user))))))))
 
 (defvar login-test--steps

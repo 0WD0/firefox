@@ -1,4 +1,4 @@
-;;; pages-test.el --- drive pages-test.html through gecko-host.el  -*- lexical-binding: t -*-
+;;; pages-test.el --- drive pages-test.html through gecko.el  -*- lexical-binding: t -*-
 
 ;; This Source Code Form is subject to the terms of the Mozilla Public
 ;; License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on pages-test.html, in
+;; Load this in an Emacs that runs `gecko-demo' on pages-test.html, in
 ;; a compositor of its own, as check.py does; it clicks with wlrctl.  It
 ;; opens pages the ways a page and the user can, one step every second and
 ;; a half, and writes what Emacs made of each step to `pages-test-out'.
@@ -24,13 +24,13 @@
 (defvar pages-test--heard nil "The opener's address, which counts what it heard.")
 
 (defun pages-test--opener ()
-  (gethash "s1" gecko-host--pages))
+  (gethash "s1" gecko--pages))
 
 (defun pages-test--click (y &optional button)
   "Click the opener's element at Y with BUTTON, the left one by default."
   (pcase-let ((`(,left ,top . ,_)
                (window-body-pixel-edges
-                (with-current-buffer (pages-test--opener) (gecko-host--window)))))
+                (with-current-buffer (pages-test--opener) (gecko--window)))))
     (dolist (arguments `((move -10000 -10000) (move ,(+ left 60) ,(+ top y))
                          (click ,(or button 'left))))
       (apply #'call-process "wlrctl" nil nil nil "pointer"
@@ -38,14 +38,14 @@
 
 (defun pages-test--names ()
   "Return the names of the pages, sorted."
-  (sort (mapcar #'buffer-name (hash-table-values gecko-host--pages))))
+  (sort (mapcar #'buffer-name (hash-table-values gecko--pages))))
 
 (defun pages-test--message ()
   "Return the echo area's message, with the address of this page cut."
   (replace-regexp-in-string "file:[^?]*" "" (or (current-message) "")))
 
 (defun pages-test--url ()
-  (buffer-local-value 'gecko-host--url (pages-test--opener)))
+  (buffer-local-value 'gecko--url (pages-test--opener)))
 
 (defun pages-test--shown ()
   "Return the name of the selected window's buffer."
@@ -105,14 +105,14 @@
     ;; Link hints open a link behind, labelled s as the second one.
     ((progn (setq unread-command-events (list ?s))
             (with-current-buffer (pages-test--opener)
-              (gecko-host-follow-hint-in-background)))
+              (gecko-follow-hint-in-background)))
      (((pages-test--names) . ("*gecko: opener*" "*gecko: plain hidden*"))
       ((pages-test--shown) . "*gecko: opener*")
       ((pages-test--message) . "Opened ?page=plain in the background")))
     ;; Typing the address of a page switches to it.
     ((with-current-buffer (pages-test--opener)
-       (gecko-host-open (buffer-local-value
-                         'gecko-host--url (get-buffer "*gecko: plain hidden*"))))
+       (gecko-open (buffer-local-value
+                         'gecko--url (get-buffer "*gecko: plain hidden*"))))
      (((pages-test--shown) . "*gecko: plain visible*")))))
 
 (defun pages-test--step (steps expects)

@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on
+;; Load this in an Emacs that runs `gecko-demo' on
 ;; permission-test.html, served over HTTP as pages from files may not ask
 ;; for everything.  Like prompt-test.el it clicks with wlrctl in a
 ;; compositor of its own; each click makes the page ask to be let do
@@ -27,18 +27,18 @@
 (defvar permission-test--asked nil "What Gecko asked since the last step.")
 (defvar permission-test--results nil)
 
-(advice-add 'gecko-host--permission :before
+(advice-add 'gecko--permission :before
             (lambda (data _callback)
               (push (gethash "perm" data) permission-test--asked)))
-(advice-add 'gecko-host--media :before
+(advice-add 'gecko--media :before
             (lambda (&rest _) (push 'media permission-test--asked)))
-(advice-add 'gecko-host--ask :before
+(advice-add 'gecko--ask :before
             (lambda ()
-              (when gecko-host--questions
+              (when gecko--questions
                 (setq unread-command-events
                       (listify-key-sequence permission-test--keys)))))
 
-(defun permission-test--buffer () (gethash "s1" gecko-host--pages))
+(defun permission-test--buffer () (gethash "s1" gecko--pages))
 
 (defun permission-test--click (y keys)
   "Click the page at Y, and answer with KEYS."
@@ -90,7 +90,7 @@
     ("read image" . ,(lambda () (permission-test--click 265 "y")))
     ("paste image" . ,(lambda ()
                         (with-current-buffer (permission-test--buffer)
-                          (gecko-host-attach-clipboard))))
+                          (gecko-attach-clipboard))))
     ;; From the copy of a field too, and images of other kinds and files.
     ("field" . ,(lambda ()
                   (permission-test--shell
@@ -98,18 +98,18 @@
                   (permission-test--click 300 nil)))
     ("paste jpeg in field"
      . ,(lambda ()
-          (with-current-buffer gecko-host--field-buffer
-            (push gecko-host--generation permission-test--asked)
-            (gecko-host-attach-clipboard))))
+          (with-current-buffer gecko--field-buffer
+            (push gecko--generation permission-test--asked)
+            (gecko-attach-clipboard))))
     ("file" . ,(lambda ()
                  (permission-test--shell
                   "echo file://%s.jpg | wl-copy -t text/uri-list")))
     ("paste file" . ,(lambda ()
                        (with-current-buffer (permission-test--buffer)
-                         (gecko-host-attach-clipboard))))
+                         (gecko-attach-clipboard))))
     ("forget" . ,(lambda ()
                    (with-current-buffer (permission-test--buffer)
-                     (gecko-host-forget-permissions))))
+                     (gecko-forget-permissions))))
     ("where, asked again" . ,(lambda () (permission-test--click 65 "b")))))
 
 (defun permission-test--step ()

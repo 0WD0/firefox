@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 
-;; Load this in an Emacs that runs `gecko-host-demo' on code-test.html, in
+;; Load this in an Emacs that runs `gecko-demo' on code-test.html, in
 ;; a compositor of its own, as check.py does.  It clicks the page's fields
 ;; with wlrctl and types, and writes what the page and Emacs made of each
 ;; step to the file `code-test-out'.
@@ -21,7 +21,7 @@
 (defvar code-test--results nil)
 
 (defun code-test--buffer ()
-  (gethash "s1" gecko-host--pages))
+  (gethash "s1" gecko--pages))
 
 (defun code-test--page (name)
   "Return the page's state NAME, which it shows in its title."
@@ -44,8 +44,8 @@
 
 (defun code-test--frame ()
   "Return whether the frame of the field's copy shows."
-  (and (frame-live-p gecko-host--field-frame)
-       (frame-visible-p gecko-host--field-frame)
+  (and (frame-live-p gecko--field-frame)
+       (frame-visible-p gecko--field-frame)
        t))
 
 (defconst code-test-steps
