@@ -9,6 +9,7 @@
 #include "CubebDeviceEnumerator.h"
 #include "LayoutConstants.h"
 #include "MobileViewportManager.h"
+#include "gfxPlatform.h"
 #include "js/Object.h"                         // JS::GetClass
 #include "js/experimental/PCCountProfiling.h"  // JS::{Start,Stop}PCCountProfiling, JS::PurgePCCounts, JS::GetPCCountScript{Count,Summary,Contents}
 #include "mozilla/Base64.h"
@@ -3592,8 +3593,11 @@ nsDOMWindowUtils::HandleFullscreenRequests(bool* aRetVal) {
   // set the window dimensions in advance. Since the resize message
   // comes after the fullscreen change call, doing so could avoid an
   // extra resize reflow after this point.
+  // A host that presents the frames keeps the page in the window it has,
+  // so no resize follows that would undo the screen's size.
   nsRect screenRect;
-  if (nsPresContext* presContext = GetPresContext()) {
+  if (nsPresContext* presContext = GetPresContext();
+      presContext && !gfxPlatform::HostPresentsFrames()) {
     screenRect = presContext->DeviceContext()->GetRect();
   }
   nsSize oldSize;
