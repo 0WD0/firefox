@@ -24,6 +24,19 @@ export class GeckoViewPictureInPictureSourceChild extends GeckoViewActorChild {
   }
 
   /**
+   * Asks for picture-in-picture of a video of this frame's, as the page does
+   * with requestPictureInPicture().
+   *
+   * @param {HTMLVideoElement} video
+   * @returns {Promise<void>} Settles once the video shows there, or cannot.
+   */
+  request(video) {
+    return this.sendQuery("GeckoView:PictureInPicture:RequestVideo", {
+      videoRef: lazy.ContentDOMReference.get(video),
+    });
+  }
+
+  /**
    * The first video this frame is playing, in document order, or null if it is
    * playing none.
    *

@@ -13,7 +13,7 @@
 ;; frame beside it.
 ;;
 ;;     HOST_LOAD_PATH=EVIL frames/check.py OUT emacs EMACS \
-;;       file://.../picture-test.html 30 \
+;;       file://.../picture-test.html 90 \
 ;;       '(progn (setq picture-test-out "OUT/picture") (load ".../picture-test.el"))'
 
 ;;; Code:
@@ -102,6 +102,20 @@
             (picture-test--toggle (picture-test--video)))
      (((picture-test--state) . nil)
       ((window-buffer) . (picture-test--buffer))))
+    ;; The page may ask for it itself, and end it, and is told of its end.
+    ((picture-test--click 280 175)
+     (((picture-test--page "enabled") . t)
+      ((picture-test--state) . (t t))
+      ((picture-test--page "inPicture") . t)))
+    ((picture-test--click 280 175)
+     (((picture-test--state) . nil)
+      ((picture-test--page "inPicture") . :false)))
+    ((picture-test--click 280 175)
+     (((picture-test--state) . (t t))
+      ((picture-test--page "inPicture") . t)))
+    ((picture-test--toggle (picture-test--buffer))
+     (((picture-test--state) . nil)
+      ((picture-test--page "inPicture") . :false)))
     ;; The page of a video that leaves its page goes with it.
     ((picture-test--toggle (picture-test--buffer))
      (((picture-test--state) . (t t))))

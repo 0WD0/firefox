@@ -8,6 +8,9 @@
 <video id="video" muted style="position: absolute; left: 20px; top: 20px; width: 160px; height: 120px"></video>
 <button style="position: absolute; left: 20px; top: 160px; width: 160px; height: 30px"
         onclick="document.getElementById('video').remove()">remove</button>
+<button style="position: absolute; left: 200px; top: 160px; width: 160px; height: 30px"
+        onclick="document.pictureInPictureElement ? document.exitPictureInPicture()
+                                                  : video.requestPictureInPicture()">picture</button>
 <script>
   // A film of its own making: red with a green bar that moves.
   const canvas = document.createElement("canvas");
@@ -37,6 +40,8 @@
       paused: video.paused, muted: video.muted,
       volume: Math.round(video.volume * 100),
       time: Math.floor(video.currentTime),
+      enabled: document.pictureInPictureEnabled,
+      inPicture: document.pictureInPictureElement == video,
     });
   }, 100);
 </script>
