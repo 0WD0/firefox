@@ -124,10 +124,10 @@ export class EmacsCommandChild extends JSWindowActorChild {
         this.#select(data.mode, data.lines);
         return null;
       case "move":
-        this.#uncaret();
         if (!data.extend) {
           this.#keep();
         }
+        this.#uncaret();
         this.#lined(() => {
           for (let i = 0; i < data.count; i++) {
             this.#move(data.unit, data.forward, data.extend);
@@ -349,9 +349,10 @@ export class EmacsCommandChild extends JSWindowActorChild {
           // From the end of a line that wraps to the start of the next.
           selection.modify("extend", "forward", "character");
         }
+        // What shows there and is no text, as an image, counts as one.
         const text = selection.toString();
         if (
-          /^[^\n]+$/.test(text) &&
+          /^[^\n]*$/.test(text) &&
           selection.getRangeAt(0).getBoundingClientRect().width > 0
         ) {
           return;
@@ -451,7 +452,14 @@ export class EmacsCommandChild extends JSWindowActorChild {
     const range = document.createRange();
     if (selection.rangeCount) {
       if (!selection.isCollapsed) {
-        return;
+        // The caret need not be in text: it is in the view where it shows.
+        if (
+          this.#mode != "caret" ||
+          this.#shows(selection.getRangeAt(0).getBoundingClientRect())
+        ) {
+          return;
+        }
+        selection.collapseToStart();
       }
       // Only in text is there a character for the caret, and of the two
       // beside it one may have no box, as space at the end of a line.

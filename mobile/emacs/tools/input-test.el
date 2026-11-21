@@ -292,6 +292,12 @@ The Emacs frame is taken to be in the corner of the output."
      (((current-kill 0) . "gh\nij")))
     ((input-test--feed ?k ?h)
      (((input-test--page "selection") . "f")))
+    ;; A line that is an image has the caret too, as the image, and the
+    ;; moves by lines go on from it.
+    ((input-test--feed ?G ?k ?k)
+     (((input-test--page "selection") . "")))
+    ((input-test--feed ?k)
+     (((input-test--page "selection") . "k")))
     ((input-test--feed ?g ?g)
      (((input-test--page "scroll") . 0)))
     ((input-test--feed 'escape)
