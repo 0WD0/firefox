@@ -95,6 +95,7 @@
 ;; `gecko-host-forward', `gecko-host-open', `gecko-host-browse',
 ;; `gecko-host-direct', `gecko-host-send-next-key',
 ;; `gecko-host-leave-field', `gecko-host-edit-field',
+;; `gecko-host-picture-in-picture',
 ;; `gecko-host-cancel-key' and the extension commands have no keys; the
 ;; rest of the commands of a page are Appkit actions.
 
@@ -133,7 +134,8 @@
 
 (defconst gecko-host-modules
   '((GeckoViewContent . t) (GeckoViewNavigation . t) (GeckoViewProgress . t)
-    (GeckoViewScroll . t) (GeckoViewSettings . t) (GeckoViewTab . t)))
+    (GeckoViewScroll . t) (GeckoViewSettings . t) (GeckoViewTab . t)
+    (GeckoViewPictureInPicture . t)))
 
 (defvar gecko-host--connection nil "The control channel to Gecko.")
 (defvar gecko-host--pages (make-hash-table :test #'equal)
@@ -2264,7 +2266,17 @@ MESSAGE is the whole message."
     ("GeckoView:PageTitleChanged"
      (with-current-buffer page
        (setq gecko-host--title (gethash "title" data))
-       (gecko-host--rename)))
+       (gecko-host--rename)
+       (when (buffer-live-p gecko-host--video)
+         (with-current-buffer gecko-host--video (gecko-host--rename)))))
+    ("GeckoView:PictureInPicture:Launch"
+     (with-current-buffer page
+       (gecko-host--show-video (gethash "placementToken" data))))
+    ;; The video ended or left the page.
+    ("GeckoView:PictureInPicture:Close"
+     (with-current-buffer page
+       (when (buffer-live-p gecko-host--video)
+         (kill-buffer gecko-host--video))))
     ("GeckoView:LocationChange"
      (with-current-buffer page
        (setq gecko-host--url (gethash "uri" data))
@@ -2364,12 +2376,69 @@ MESSAGE is the whole message."
                (select-window window))
       (pop-to-buffer-same-window page))))
 
+(defvar-local gecko-host--video nil "The page that shows this page's video.")
+(defvar-local gecko-host--video-of nil "The page whose video this page shows.")
+(defvar-local gecko-host--video-token nil
+  "Gecko's name for where the session of this page of a video goes.")
+
 (defun gecko-host--rename ()
-  "Name the page after its title, or its address until it has one."
-  (rename-buffer (format "*gecko: %s*" (if (member gecko-host--title '(nil ""))
-                                           gecko-host--url
-                                         gecko-host--title))
-                 t))
+  "Name the page after its title, or its address until it has one.
+The page of a video is named after the page the video is in."
+  (rename-buffer
+   (if (buffer-live-p gecko-host--video-of)
+       (format "*gecko video: %s*"
+               (string-remove-suffix
+                "*" (string-remove-prefix
+                     "*gecko: " (buffer-name gecko-host--video-of))))
+     (format "*gecko: %s*" (if (member gecko-host--title '(nil ""))
+                               gecko-host--url
+                             gecko-host--title)))
+   t))
+
+;;;; Picture in picture
+
+;; The video a page plays can show in a page of its own besides, as
+;; Firefox's picture-in-picture window has it: Gecko draws the same video
+;; there, as large as the window.  That page is a buffer like the others,
+;; shown by `display-buffer' with the category `gecko-host-video', and
+;; killing it ends it.
+
+(defun gecko-host-picture-in-picture ()
+  "Show the video the page plays in a page of its own, or end that.
+From the page of the video, go back to the page it is in."
+  (interactive)
+  (cond
+   ((buffer-live-p gecko-host--video-of)
+    (let ((video (current-buffer)))
+      (pop-to-buffer-same-window gecko-host--video-of)
+      (kill-buffer video)))
+   ((buffer-live-p gecko-host--video) (kill-buffer gecko-host--video))
+   (t
+    (puthash (cl-incf gecko-host--last-callback)
+             (lambda (answer ok)
+               (unless ok (message "No picture in picture: %s" answer)))
+             gecko-host--callbacks)
+    (gecko-host--send `((t . "event") (d . ,(concat "view:" gecko-host--id))
+                        (e . "GeckoView:PictureInPicture:Request")
+                        (data . ,(make-hash-table))
+                        (cb . ,gecko-host--last-callback))))))
+
+(defun gecko-host--show-video (token)
+  "Make the page that shows the video of the current page; TOKEN places it."
+  (when (buffer-live-p gecko-host--video)
+    (kill-buffer gecko-host--video))
+  (let ((source (current-buffer))
+        (video (generate-new-buffer "*gecko video*")))
+    (setq gecko-host--video video)
+    (with-current-buffer video
+      (gecko-host-mode)
+      (setq gecko-host--id (format "s%d" (cl-incf gecko-host--last-page))
+            gecko-host--video-of source
+            gecko-host--video-token token)
+      (gecko-host--rename)
+      (puthash gecko-host--id video gecko-host--pages))
+    (display-buffer video '(nil (category . gecko-host-video)))
+    (gecko-host--open-session video)))
 
 (defun gecko-host--filter (process chunk)
   (let ((lines (split-string (concat (process-get process 'pending) chunk)
@@ -2415,8 +2484,13 @@ the page."
                      (cons (window-body-width nil t) (window-body-height nil t)))))
       (gecko-host--send `((t . "open") (id . ,gecko-host--id)
                           (width . ,width) (height . ,height)
-                          (initData . ((settings . ,gecko-host-settings)
-                                       (modules . ,gecko-host-modules))))))
+                          (initData
+                           . ((settings
+                               . (,@gecko-host-settings
+                                  ,@(and gecko-host--video-token
+                                         `((pictureInPictureToken
+                                            . ,gecko-host--video-token)))))
+                              (modules . ,gecko-host-modules))))))
     (when gecko-host--load
       (gecko-host--event "GeckoView:LoadUri" gecko-host--load)
       (setq gecko-host--load nil))))
