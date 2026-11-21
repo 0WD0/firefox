@@ -2099,10 +2099,7 @@ asks first whether to grant what the extension asks for."
                           (concat "file://" (expand-file-name location)))))
        (installId . ,(format "%x" (random)))
        (installMethod . "manager"))
-     (format "Installing %s" location)
-     (lambda (answer)
-       (message "Installed %s"
-                (gecko-host--extension-name (gethash "extension" answer)))))))
+     (format "Installing %s" location))))
 
 (defun gecko-host-uninstall-extension (extension)
   "Remove EXTENSION and what it keeps."
@@ -2358,8 +2355,17 @@ MESSAGE is the whole message."
     ("GeckoView:Prompt:Dismiss"
      (with-current-buffer page
        (gecko-host--dismiss (gethash "id" data))))
-    ((or "GeckoView:WebExtension:OnInstalled"
-         "GeckoView:WebExtension:OnUninstalled"
+    ("GeckoView:WebExtension:OnInstalled"
+     ;; Whether a command of the host's or a page asked for it.
+     (message "Installed %s"
+              (gecko-host--extension-name (gethash "extension" data)))
+     (gecko-host--list-extensions))
+    ("GeckoView:WebExtension:OnInstallationFailed"
+     ;; Of an extension a page installs.
+     (message "Installing %s failed: %s" (gethash "addonName" data)
+              (alist-get (gethash "error" data) gecko-host--install-errors
+                         (format "error %s" (gethash "error" data)))))
+    ((or "GeckoView:WebExtension:OnUninstalled"
          "GeckoView:WebExtension:OnEnabled"
          "GeckoView:WebExtension:OnDisabled"
          "GeckoView:WebExtension:OnOptionalPermissionsChanged")

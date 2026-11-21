@@ -105,6 +105,16 @@ export class EmacsHostChannel {
         Services.tm.dispatchToMainThread(() => this.#copied());
       }
     }, "headless-clipboard-set");
+    // GeckoView's part in extensions loads with the embedder's first
+    // request about them, but a page of addons.mozilla.org installs one
+    // without any, and then waits for the browser to have told the user.
+    ChromeUtils.importESModule(
+      "resource://gre/modules/GeckoViewWebExtension.sys.mjs"
+    );
+    Services.obs.addObserver(
+      subject => subject.wrappedJSObject.callback(),
+      "webextension-install-notify"
+    );
     // The child takes orders from here and says only whether the mouse
     // selected text, so web pages may have it.
     ChromeUtils.registerWindowActor("EmacsCommand", {
