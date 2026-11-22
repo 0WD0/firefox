@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+"""Run the tests of gecko.el, each NAME-test.el here, and say how they went.
+
+    test [--out DIRECTORY] [NAME...]
+
+Without names it runs them all.  Each runs in a compositor of its own, as
+frames/check.py has it, and leaves its files in DIRECTORY/NAME, by default
+under $XDG_CACHE_HOME/gecko-emacs/test: see gecko-test.el for what they
+are.  The Gecko is the one mobile/emacs/tools/mach built if there is one,
+else gecko-emacs on PATH; the Emacs is emacs on PATH, and finds Evil and
+video.el in the monorepo unless HOST_LOAD_PATH names their directories.
+"""
+
+import argparse, http.server, os, shutil, subprocess, sys, threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "../../../.."))
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                     "gecko-emacs")
+
+# What a test needs other than its page NAME-test.html from a file: "page",
+# another page; "http", the page from a server, as Gecko keeps some things
+# from files; "weston", the compositor with the touchscreen.
+TESTS = {
+    "code": {},
+    "commands": {"http": True},
+    "input": {},
+    "login": {"http": True},
+    "pages": {},
+    "permission": {"http": True},
+    "picture": {},
+    "prompt": {},
+    "screen": {},
+    "touch": {"page": "input-test.html", "weston": True},
+}
+
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("--out", default=os.path.join(CACHE, "test"))
+parser.add_argument("--seconds", type=float, default=300,
+                    help="how long a test may take")
+parser.add_argument("names", nargs="*", metavar="NAME", help=", ".join(TESTS))
+arguments = parser.parse_args()
+names = arguments.names or list(TESTS)
+if unknown := [name for name in names if name not in TESTS]:
+    parser.error(f"no test {', '.join(unknown)}")
+
+env = dict(os.environ)
+built = os.path.join(CACHE, "src/obj-emacs/dist/bin")
+if os.path.exists(os.path.join(built, "gecko-emacs")):
+    env["PATH"] = built + os.pathsep + env["PATH"]
+env.setdefault("HOST_LOAD_PATH", os.pathsep.join(
+    os.path.join(ROOT, directory)
+    for directory in ("emacs-packages/evil", "emacs-packages/goto-chg", "appkit-apps/video.el")))
+env["HOST_LOAD_PATH"] += os.pathsep + HERE
+
+server = None
+if any(TESTS[name].get("http") for name in names):
+    class handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *arguments):
+            super().__init__(*arguments, directory=HERE)
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+failed = []
+for name in names:
+    test = TESTS[name]
+    out = os.path.join(arguments.out, name)
+    shutil.rmtree(out, ignore_errors=True)
+    page = test.get("page", f"{name}-test.html")
+    url = (f"http://localhost:{server.server_address[1]}/{page}" if test.get("http")
+           else f"file://{HERE}/{page}")
+    run = subprocess.run(
+        [sys.executable, os.path.join(HERE, "frames/check.py"), out, "emacs",
+         shutil.which("emacs", path=env["PATH"]), url, str(arguments.seconds),
+         f'(load "{HERE}/{name}-test.el")'],
+        env=dict(env, **({"CHECK_COMPOSITOR": "weston"} if test.get("weston") else {})),
+        capture_output=True, text=True)
+    try:
+        results = open(os.path.join(out, "results")).read().splitlines()
+    except FileNotFoundError:
+        results = []
+    ok = sum(line.startswith("ok ") for line in results)
+    fails = [line for line in results if line.startswith("FAIL")]
+    finished = bool(results) and results[-1].startswith("done:")
+    if fails or not finished:
+        failed.append(name)
+    print(f"{name:11}{ok:4} ok" + (f", {len(fails)} failed" if fails else "")
+          + ("" if finished else ", did not finish") + ("" if not fails and finished else f"  {out}"),
+          flush=True)
+    for line in fails:
+        print("  " + line)
+    if not finished:
+        print("  " + (run.stdout + run.stderr).strip().replace("\n", "\n  "))
+sys.exit(1 if failed else 0)
