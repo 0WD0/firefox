@@ -144,6 +144,7 @@ A page begins without one.")
 
 (defvar-local gecko--focused nil
   "Whether the session has the keyboard; `unknown' at first.")
+(defvar gecko--tab nil "The page extensions take for the active tab.")
 (defvar gecko--callbacks (make-hash-table)
   "Functions that wait for Gecko's reply, by callback number.
 Each takes the reply's data and whether it is a success.")
@@ -215,9 +216,17 @@ view last had there."
       (gecko-leave-direct))
     (gecko--event "GeckoView:SetFocused"
                        `((focused . ,(gecko--bool focused))))
-    ;; The tab extensions act on when not told which.
-    (gecko--event "GeckoView:WebExtension:SetTabActive"
-                       `((active . ,(gecko--bool focused))))))
+    ;; The tab extensions act on when not told which is the page that had
+    ;; the keyboard last; a page with a session of another kind, such as an
+    ;; extension's popup, is no tab of theirs.
+    (when (and focused (not gecko--session-settings)
+               (not (eq gecko--tab (current-buffer))))
+      (when (buffer-live-p gecko--tab)
+        (with-current-buffer gecko--tab
+          (gecko--event "GeckoView:WebExtension:SetTabActive"
+                             '((active . :false)))))
+      (setq gecko--tab (current-buffer))
+      (gecko--event "GeckoView:WebExtension:SetTabActive" '((active . t))))))
 
 ;;;; The keyboard
 
@@ -1179,18 +1188,20 @@ until it has one.")
     (dolist (line (butlast lines))
       (gecko--receive (json-parse-string line)))))
 
-(defun gecko--new-page (where &optional id load opener url)
+(defun gecko--new-page (where &optional id load opener url settings)
   "Make a page for the session ID, a new one by default, and show it WHERE.
 WHERE is `foreground', `background', `popup' or `window'; OPENER is the
 page it comes from, whose window it shows in when in front.  A page in
 the background is only told of, by URL, the address it opens.  Once its
-session is open, the page loads LOAD, GeckoView:LoadUri's data.  Return
-the page."
+session is open, the page loads LOAD, GeckoView:LoadUri's data.
+SETTINGS are those of its session besides `gecko-settings'.  Return the
+page."
   (let ((page (generate-new-buffer "*gecko*")))
     (with-current-buffer page
       (gecko-mode)
       (setq gecko--id (or id (format "s%d" (cl-incf gecko--last-page)))
-            gecko--load load))
+            gecko--load load
+            gecko--session-settings settings))
     (puthash (buffer-local-value 'gecko--id page) page gecko--pages)
     (if (eq where 'background)
         (message "Opened %s in the background" url)

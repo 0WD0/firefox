@@ -9,12 +9,13 @@
 ;; Load this in an Emacs that runs `gecko-demo' on commands-test.html, in a
 ;; compositor of its own, as check.py does, with the page from a server:
 ;; the extension of commands-extension may not run its script in a file.
-;; It installs that extension, runs its command, and writes what the page
-;; and Emacs made of each step to the file `commands-test-out'.
+;; It installs that extension, runs its command and clicks its button, and
+;; writes what the page and Emacs made of each step to the file
+;; `commands-test-out'.
 ;;
 ;;     python3 -m http.server -d . 8765 &
 ;;     HOST_LOAD_PATH=EVIL frames/check.py OUT emacs EMACS \
-;;       http://localhost:8765/commands-test.html 80 \
+;;       http://localhost:8765/commands-test.html 110 \
 ;;       '(progn (setq commands-test-out "OUT/commands") (load ".../commands-test.el"))'
 
 ;;; Code:
@@ -33,13 +34,20 @@
                  (substring (buffer-name (commands-test--buffer))
                             (length "*gecko: ") -1))))
 
+(defun commands-test--popup ()
+  "Return the name of the page of the extension's popup, if a window shows it."
+  (and (buffer-live-p gecko--extension-popup)
+       (get-buffer-window gecko--extension-popup)
+       (buffer-name gecko--extension-popup)))
+
 (defun commands-test--install ()
   "Install the extension, which nobody signed, and agree to it."
   (let ((file (concat commands-test-out ".xpi"))
         (default-directory (concat commands-test--directory
                                    "commands-extension/")))
     (delete-file file)
-    (call-process "zip" nil nil nil file "manifest.json" "background.js")
+    (call-process "zip" nil nil nil file "manifest.json" "background.js"
+                  "popup.html" "popup.js")
     (gecko--request
      "GeckoView:Preferences:SetPref"
      '((prefs . [((pref . "xpinstall.signatures.required") (type . 128)
@@ -73,7 +81,9 @@
                                                  "shortcut")))
                                      (gethash "commands" answer)))))
      ((commands-test--listed
-       . (("commands-test@emacs" "mark" "Mark the page" "Alt+Shift+M")))))
+       . (("commands-test@emacs" "mark" "Mark the page" "Alt+Shift+M")
+          ("commands-test@emacs" "_execute_browser_action" :null
+           "Alt+Shift+B")))))
     ;; From Emacs, on the page that has the keyboard.
     ((with-current-buffer (commands-test--buffer)
        (gecko-extension-command "commands-test@emacs" "mark"))
@@ -83,9 +93,34 @@
      (((commands-test--page "mark") . 2)))
     ;; Chosen from the commands of all extensions.
     ((with-current-buffer (commands-test--buffer)
-       (setq unread-command-events '(?C ?o ?m tab return))
+       (setq unread-command-events
+             (append "Commands test: M" '(tab return)))
        (call-interactively #'gecko-extension-command))
-     (((commands-test--page "mark") . 3)))))
+     (((commands-test--page "mark") . 3)))
+    ;; The extension's button, for the page that has the keyboard.
+    ((gecko--request "Emacs:Extensions:Actions" :null
+                     (lambda (answer _ok)
+                       (setq commands-test--listed
+                             (mapcar (lambda (action)
+                                       (mapcar (lambda (key) (gethash key action))
+                                               '("extension" "kind" "title" "badge")))
+                                     (gethash "actions" answer)))))
+     ((commands-test--listed
+       . (("commands-test@emacs" "BrowserAction" "Commands test button" "")))))
+    ;; Its popup is a page of the extension's.
+    ((with-current-buffer (commands-test--buffer)
+       (gecko-extension-action "commands-test@emacs" "BrowserAction"))
+     (((commands-test--popup) . "*gecko: Popup*")
+      ((commands-test--page "popup") . 1)
+      ((commands-test--page "mark") . 3)))
+    ;; The key for the button opens it anew.
+    ((progn (setq commands-test--listed gecko--extension-popup)
+            (select-window (get-buffer-window (commands-test--buffer)))
+            (setq unread-command-events
+                  (list ?\\ (event-convert-list '(meta ?B)))))
+     (((buffer-live-p commands-test--listed) . nil)
+      ((commands-test--popup) . "*gecko: Popup*")
+      ((commands-test--page "popup") . 2)))))
 
 (defun commands-test--step (steps expects)
   "Check EXPECTS of the step before, then do the first of STEPS."

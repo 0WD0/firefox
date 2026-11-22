@@ -119,7 +119,7 @@ export class EmacsHostChannel {
       "webextension-install-notify"
     );
     // The commands extensions declare are the host's to run too, on keys of
-    // its own choosing.
+    // its own choosing, and their buttons are its to list.
     lazy.EventDispatcher.instance.registerListener(
       {
         onEvent: (event, data, callback) =>
@@ -128,10 +128,15 @@ export class EmacsHostChannel {
             error => callback.onError(String(error))
           ),
       },
-      ["Emacs:Extensions:Commands", "Emacs:Extensions:RunCommand"]
+      [
+        "Emacs:Extensions:Commands",
+        "Emacs:Extensions:RunCommand",
+        "Emacs:Extensions:Actions",
+      ]
     );
     // The child takes orders from here and says only whether the mouse
     // selected text, so web pages may have it.
+    Services.console.registerListener({ observe(m) { if (/ullscreen|full-screen/i.test(m.message)) dump("XXXCONSOLE " + m.message + "\n"); } });
     ChromeUtils.registerWindowActor("EmacsCommand", {
       parent: { esModuleURI: "resource://gre/modules/EmacsCommand.sys.mjs" },
       child: {
@@ -139,6 +144,8 @@ export class EmacsHostChannel {
         events: {
           focusin: {},
           mouseup: { capture: true, mozSystemGroup: true },
+          mousedown: { capture: true, mozSystemGroup: true },
+          click: { capture: true, mozSystemGroup: true },
         },
       },
       safeForUntrustedWebProcess: true,
@@ -286,18 +293,41 @@ export class EmacsHostChannel {
       }
       return { commands };
     }
+    const { browserActionFor, pageActionFor, tabTracker } =
+      lazy.ExtensionParent.apiManager.global;
+    if (event == "Emacs:Extensions:Actions") {
+      // The buttons of extensions as they are for the page with the keyboard.
+      const tab = tabTracker.activeTab;
+      const actions = [];
+      for (const { id, name, extension } of WebExtensionPolicy.getActiveExtensions()) {
+        for (const [kind, action] of [
+          ["BrowserAction", browserActionFor?.(extension)],
+          ["PageAction", pageActionFor?.(extension)],
+        ]) {
+          if (action?.isShownForTab(tab)) {
+            const { title, badgeText } = action.getContextData(tab);
+            actions.push({
+              extension: id,
+              kind,
+              title: title || name,
+              badge: badgeText || "",
+            });
+          }
+        }
+      }
+      return { actions };
+    }
     const { extension } = WebExtensionPolicy.getByID(data.extension);
-    const { browserActionFor, pageActionFor } = lazy.ExtensionParent.apiManager.global;
     // The names a manifest gives the keys of its buttons.
     const action = {
       _execute_action: browserActionFor,
       _execute_browser_action: browserActionFor,
       _execute_page_action: pageActionFor,
     }[data.name]?.(extension);
-    if (!action) {
+    if (action) {
+      action.openPopup(tabTracker.activeTab);
+    } else {
       extension.shortcuts.onCommand(data.name);
-    } else if (action.triggerClickOrPopup()) {
-      throw new Error("it opens the extension's popup, which has no place yet");
     }
     return null;
   }
