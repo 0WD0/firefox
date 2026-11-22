@@ -27,11 +27,34 @@ The addresses are without the server's port."
             all)))
 
 (defun history-test--shown (text)
-  "Return how the first of what TEXT is offered shows, without its day."
+  "Return how the first of what TEXT is offered shows, with its seconds as N."
   (pcase-let ((`((,url ,before ,after) . ,_)
                (gecko--affix-urls (gecko--complete-url text))))
     (list (string-trim-right before) (replace-regexp-in-string ":[0-9]+" "" url)
-          (replace-regexp-in-string "[0-9-]+\\'" "DAY" after))))
+          (replace-regexp-in-string "[0-9]+s\\'" "Ns" after))))
+
+(defun history-test--icon (text)
+  "Return the kind of icon the first of what TEXT is offered shows with."
+  (clrhash gecko--icons)
+  (car-safe (get-text-property
+             0 'display
+             (cadar (gecko--affix-urls (gecko--complete-url text))))))
+
+(defun history-test--long ()
+  "Return how a long address shows: whether whole, its end, and whether it fits."
+  (let ((url (concat "http://localhost/" (make-string 300 ?x))))
+    (setq gecko--places (make-hash-table :test #'equal))
+    (puthash url (list 'history "Long" (time-convert nil 'integer))
+             gecko--places)
+    (pcase-let* ((`((,shown ,before ,after)) (gecko--affix-urls (list url)))
+                 (kept (next-single-property-change 0 'display shown)))
+      (list (equal shown url)
+            (get-text-property (1- (length shown)) 'display shown)
+            (- (window-body-width (minibuffer-window))
+               ;; The icon has the columns its height takes, not one.
+               (+ (string-width before) -1
+                  (ceiling (frame-char-height) (frame-char-width))
+                  kept 1 (string-width after)))))))
 
 (gecko-test-run
  '(;; The page is found by words of its title and of its address, at the
@@ -48,8 +71,13 @@ The addresses are without the server's port."
      ((history-test--places "")
       . (("http://localhost/history-test.html" history "Quokka almanac")))
      ((history-test--shown "")
-      . ("history  Quokka almanac" "http://localhost/history-test.html"
-         "  DAY"))))
+      . ("  ↺  Quokka almanac" "http://localhost/history-test.html"
+         "  Ns"))
+     ;; It shows with the icon the page names, and what was typed with none.
+     ((history-test--icon "") . image)
+     ((history-test--icon "quok") . space)
+     ;; An address too long for the line shows cut short, up to the time.
+     ((history-test--long) . (t "…" 0))))
    ;; A page that is open comes before the history, as itself, but not the
    ;; one the user is at.
    ((gecko-browse (concat (gecko-test-local 'gecko--url) "?more"))

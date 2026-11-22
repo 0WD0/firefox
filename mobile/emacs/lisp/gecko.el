@@ -108,6 +108,12 @@
   "How many bookmarks and pages of the history completion offers."
   :type 'natnum)
 
+(defcustom gecko-place-marks '((page . "▪") (bookmark . "★") (history . "↺"))
+  "The marks of what completion offers for an address, by what each is.
+That is `page' for an open page, `bookmark' or `history'; a mark is a
+string of a character or two, such as an icon of the font."
+  :type '(alist :key-type symbol :value-type string))
+
 (defcustom gecko-profile-directory (locate-user-emacs-file "gecko/")
   "Where Gecko keeps the browser profile: history, cookies, logins."
   :type 'directory)
@@ -772,28 +778,56 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
   "What was last offered: a hash table from address to (KIND TITLE VISITED).
 KIND is `typed', `page', `bookmark' or `history'.")
 
-(defun gecko--search-places (text)
-  "Return the bookmarks and pages of the history that match TEXT.
-Each is (URL KIND TITLE VISITED).  Gecko starts for it if need be."
+(defun gecko--fetch (event data)
+  "Return Gecko's answer to EVENT with DATA.  Gecko starts for it if need be."
   (unless gecko--processes
     (gecko--start gecko-program gecko-profile-directory))
   (let (answer)
-    (with-timeout (10 (error "Gecko did not answer with its places"))
+    (with-timeout (10 (error "Gecko did not answer %s" event))
       (while (not (process-live-p gecko--connection))
         (accept-process-output nil 0.05))
-      (gecko--request "Emacs:Places:Search"
-                      `((text . ,text) (limit . ,gecko-completion-limit))
+      (gecko--request event data
                       (lambda (data ok) (setq answer (list ok data))))
       (while (not answer)
         (accept-process-output gecko--connection 0.05)))
     (unless (car answer)
       (error "%s" (cadr answer)))
-    (mapcar (lambda (place)
-              (list (gethash "url" place)
-                    (if (eq (gethash "bookmarked" place) t) 'bookmark 'history)
-                    (gethash "title" place)
-                    (gethash "visited" place)))
-            (cadr answer))))
+    (cadr answer)))
+
+(defun gecko--search-places (text)
+  "Return the bookmarks and pages of the history that match TEXT.
+Each is (URL KIND TITLE VISITED)."
+  (mapcar (lambda (place)
+            (list (gethash "url" place)
+                  (if (eq (gethash "bookmarked" place) t) 'bookmark 'history)
+                  (gethash "title" place)
+                  (gethash "visited" place)))
+          (gecko--fetch "Emacs:Places:Search"
+                      `((text . ,text) (limit . ,gecko-completion-limit)))))
+
+(defvar gecko--icons (make-hash-table :test #'equal)
+  "The icons of the pages offered: a hash table from address to image.
+`none' is for a page without one.  They are asked for anew each time an
+address is read, as pages get their icons after they load.")
+
+(defun gecko--load-icons (urls)
+  "Have `gecko--icons' say of the pages at URLS what icons Gecko has for them."
+  (when-let* ((urls (seq-remove (lambda (url) (gethash url gecko--icons)) urls))
+              (size (frame-char-height)))
+    (cl-mapc
+     (lambda (url icon)
+       (puthash url
+                (if (eq icon :null)
+                    'none
+                  (create-image (base64-decode-string (gethash "data" icon))
+                                (if (string-search "svg" (gethash "type" icon))
+                                    'svg
+                                  'png)
+                                t :width size :height size :ascent 'center))
+                gecko--icons))
+     urls
+     (gecko--fetch "Emacs:Places:Icons"
+                 `((urls . ,(vconcat urls)) (size . ,size))))))
 
 (defun gecko--matches-p (words &rest texts)
   "Return non-nil if each of WORDS begins a word of one of TEXTS.
@@ -834,22 +868,68 @@ from is not among them."
         (`(typed . ,_) (puthash (car place) (cdr place) gecko--places))))
     (nreverse urls)))
 
+(defun gecko--ago (time)
+  "Return how long ago TIME was, in seconds since the epoch: a number and a unit.
+The units are s, m, h, d, w, M for months and Y for years, and the whole
+is at most three characters."
+  (let ((seconds (max 0 (- (time-convert nil 'integer) time))))
+    (pcase-let ((`(,unit ,length)
+                 (seq-find (lambda (unit) (>= seconds (cadr unit)))
+                           '(("Y" 31536000) ("M" 2592000) ("w" 604800)
+                             ("d" 86400) ("h" 3600) ("m" 60) ("s" 1))
+                           '("s" 1))))
+      (format "%d%s" (/ seconds length) unit))))
+
+(defconst gecko--mark-width 2
+  "How many columns the marks of `gecko-place-marks' get.")
+
 (defun gecko--affix-urls (urls)
-  "Return URLS each with what it is and its title before it and its day after."
-  (let ((width (/ (frame-width) 3)))
+  "Return URLS each with its icon, its mark and its title before it.
+How long ago the last visit was comes after it, at the right edge, and an
+address too long to leave it room shows cut short, as the headings of
+Majutsu's log do: what is offered stays whole."
+  (gecko--load-icons
+   (seq-remove (lambda (url) (eq (car (gethash url gecko--places)) 'typed))
+               urls))
+  (let* ((columns (window-body-width (or (active-minibuffer-window)
+                                         (minibuffer-window))))
+         (title-width (/ columns 3))
+         (icon-width (ceiling (frame-char-height) (frame-char-width)))
+         (room (- columns icon-width 1 gecko--mark-width 1 title-width 2))
+         (ellipsis (truncate-string-ellipsis)))
     (mapcar
      (lambda (url)
-       (pcase-let ((`(,kind ,title ,visited) (gethash url gecko--places)))
-         (list url
+       (pcase-let* ((`(,kind ,title ,visited) (gethash url gecko--places))
+                    (icon (gethash url gecko--icons))
+                    (ago (and visited (> visited 0)
+                              (format "%3s" (gecko--ago visited))))
+                    ;; A space keeps the address off the time.
+                    (room (- room (if ago (1+ (length ago)) 0)))
+                    (kept (and (> (string-width url) room)
+                               (length (truncate-string-to-width
+                                        url (- room (string-width ellipsis)))))))
+         (list (if kept
+                   (concat (substring url 0 kept)
+                           (propertize (substring url kept) 'display ellipsis))
+                 url)
                (concat
-                (propertize (format "%-9s" (if (eq kind 'typed) "" kind))
+                (propertize " " 'display
+                            (if (imagep icon)
+                                icon
+                              `(space :width (,(frame-char-height)))))
+                " "
+                (propertize (truncate-string-to-width
+                             (or (alist-get kind gecko-place-marks) "")
+                             gecko--mark-width nil ?\s)
                             'face 'completions-annotations)
+                " "
                 (truncate-string-to-width (if (stringp title) title "")
-                                          width nil ?\s t)
+                                          title-width nil ?\s t)
                 "  ")
-               (if (and visited (> visited 0))
-                   (propertize (format-time-string "  %F" visited)
-                               'face 'completions-annotations)
+               (if ago
+                   (concat (propertize " " 'display
+                                       `(space :align-to (- right ,(length ago))))
+                           (propertize ago 'face 'completions-annotations))
                  ""))))
      urls)))
 
@@ -878,6 +958,7 @@ from is not among them."
 
 (defun gecko--read-url (prompt &optional default)
   "Read a URL with PROMPT, completing to the places it may mean."
+  (clrhash gecko--icons)
   (completing-read prompt #'gecko--url-table nil nil nil nil default))
 
 (defun gecko-open (url)
