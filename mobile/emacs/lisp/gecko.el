@@ -1576,7 +1576,9 @@ page."
                                          "--no-remote")
                           :sentinel #'gecko--exited)
             gecko--processes))
-    (add-hook 'window-state-change-functions #'gecko--place)))
+    (add-hook 'window-state-change-functions #'gecko--place)
+    ;; Lest the sockets and a throwaway profile stay.
+    (add-hook 'kill-emacs-hook #'gecko--quit)))
 
 (defun gecko-demo (binary url &optional profile)
   "Start the Gecko BINARY and show URL in the selected window.
@@ -1596,6 +1598,7 @@ Gecko keeps its browser profile in PROFILE, by default a throwaway one."
 (defun gecko--quit ()
   "Stop Gecko and forget its pages."
   (remove-hook 'window-state-change-functions #'gecko--place)
+  (remove-hook 'kill-emacs-hook #'gecko--quit)
   (dolist (process (cons gecko--connection gecko--processes))
     (when (process-live-p process)
       (set-process-sentinel process #'ignore)

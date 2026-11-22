@@ -79,6 +79,7 @@ for name in names:
     test = TESTS[name]
     out = os.path.join(arguments.out, name)
     shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(os.path.join(out, "tmp"))
     page = test.get("page", f"{name}-test.html")
     url = (f"http://localhost:{server.server_address[1]}/{page}" if test.get("http")
            else f"file://{HERE}/{page}")
@@ -86,7 +87,9 @@ for name in names:
         [sys.executable, os.path.join(HERE, "frames/check.py"), out, "emacs",
          shutil.which("emacs", path=env["PATH"]), url, str(arguments.seconds),
          f'(load "{HERE}/{name}-test.el")'],
-        env=dict(env,
+        # What the Emacs and its Gecko keep while they run, the browser
+        # profile among it, goes with the next run of the test.
+        env=dict(env, TMPDIR=os.path.join(out, "tmp"),
                  **({"CHECK_COMPOSITOR": "weston"} if test.get("weston") else {}),
                  **({"GECKO_PULSE_SERVER": f"unix:{os.environ['XDG_RUNTIME_DIR']}/pulse/native"}
                     if test.get("sound") else {})),
