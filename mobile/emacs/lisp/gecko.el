@@ -214,7 +214,10 @@ view last had there."
     (unless focused
       (gecko-leave-direct))
     (gecko--event "GeckoView:SetFocused"
-                       `((focused . ,(gecko--bool focused))))))
+                       `((focused . ,(gecko--bool focused))))
+    ;; The tab extensions act on when not told which.
+    (gecko--event "GeckoView:WebExtension:SetTabActive"
+                       `((active . ,(gecko--bool focused))))))
 
 ;;;; The keyboard
 

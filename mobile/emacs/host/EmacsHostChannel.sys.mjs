@@ -39,6 +39,8 @@
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
+  EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
+  ExtensionParent: "resource://gre/modules/ExtensionParent.sys.mjs",
   NetUtil: "resource://gre/modules/NetUtil.sys.mjs",
 });
 
@@ -112,8 +114,21 @@ export class EmacsHostChannel {
       "resource://gre/modules/GeckoViewWebExtension.sys.mjs"
     );
     Services.obs.addObserver(
-      subject => subject.wrappedJSObject.callback(),
+      // Only the notice of a page's install waits to be answered.
+      subject => subject.wrappedJSObject.callback?.(),
       "webextension-install-notify"
+    );
+    // The commands extensions declare are the host's to run too, on keys of
+    // its own choosing.
+    lazy.EventDispatcher.instance.registerListener(
+      {
+        onEvent: (event, data, callback) =>
+          this.#extensionCommands(event, data).then(
+            answer => callback.onSuccess(answer),
+            error => callback.onError(String(error))
+          ),
+      },
+      ["Emacs:Extensions:Commands", "Emacs:Extensions:RunCommand"]
     );
     // The child takes orders from here and says only whether the mouse
     // selected text, so web pages may have it.
@@ -258,6 +273,33 @@ export class EmacsHostChannel {
       this.#callbacks.set(message.cb, callback);
     }
     this.#send(message);
+  }
+
+  async #extensionCommands(event, data) {
+    if (event == "Emacs:Extensions:Commands") {
+      const commands = [];
+      for (const policy of WebExtensionPolicy.getActiveExtensions()) {
+        for (const command of (await policy.extension?.shortcuts?.allCommands()) ??
+          []) {
+          commands.push({ ...command, extension: policy.id, title: policy.name });
+        }
+      }
+      return { commands };
+    }
+    const { extension } = WebExtensionPolicy.getByID(data.extension);
+    const { browserActionFor, pageActionFor } = lazy.ExtensionParent.apiManager.global;
+    // The names a manifest gives the keys of its buttons.
+    const action = {
+      _execute_action: browserActionFor,
+      _execute_browser_action: browserActionFor,
+      _execute_page_action: pageActionFor,
+    }[data.name]?.(extension);
+    if (!action) {
+      extension.shortcuts.onCommand(data.name);
+    } else if (action.triggerClickOrPopup()) {
+      throw new Error("it opens the extension's popup, which has no place yet");
+    }
+    return null;
   }
 
   #dispatcher(name) {
