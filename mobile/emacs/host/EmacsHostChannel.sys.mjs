@@ -134,6 +134,13 @@ export class EmacsHostChannel {
         "Emacs:Extensions:Actions",
       ]
     );
+    // For the tests, which keep what Gecko writes: what the consoles of the
+    // pages say, such as why Gecko would not let a page do something.
+    if (Services.env.exists("EMACS_GECKO_CONSOLE")) {
+      Services.console.registerListener({
+        observe: message => dump(`console: ${message.message}\n`),
+      });
+    }
     // The child takes orders from here and says only whether the mouse
     // selected text, so web pages may have it.
     ChromeUtils.registerWindowActor("EmacsCommand", {

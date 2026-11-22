@@ -6,14 +6,23 @@
     check.py OUTDIR emacs EMACS URL [SECONDS [ELISP]]
 
 The frames come from the stand-in producer, or from Gecko driven by
-../host.py.  With "emacs", the Emacs binary EMACS is the host instead of the
-viewer and runs ../../lisp/gecko.el and its files with Evil on, finding Evil in the
-directories of HOST_LOAD_PATH (colon-separated); it evaluates ELISP once the
-page had time to load, and the screenshot is taken after that.  GECKO_* environment variables
-reach Gecko with the prefix stripped.  Leaves niri.log, viewer.log,
-producer.log and shot-N.png in OUTDIR.  The nested niri opens a window on the
-desktop while this runs; the keyboard focus goes back to the window that had
-it.
+../host.py, for SECONDS, and the window is pictured in shot-N.png near the
+end.
+
+With "emacs", the Emacs binary EMACS is the host instead of the viewer and
+runs ../../lisp/gecko.el and its files with Evil on, finding Evil in the
+directories of HOST_LOAD_PATH (colon-separated).  It opens URL and evaluates
+ELISP at once, in an Emacs that has OUTDIR in the environment variable
+GECKO_TEST_OUT: a test, which leaves Emacs when it is done, as those of
+../gecko-test.el do.  This ends when Emacs does, with its exit status; an
+Emacs that still runs after SECONDS is pictured and ended, with status 2.
+gecko.log in OUTDIR has what Gecko wrote, and with it what the consoles of
+the pages said.
+
+GECKO_* environment variables reach Gecko with the prefix stripped.  Leaves
+niri.log, viewer.log and producer.log, or emacs.log, in OUTDIR.  The nested
+niri opens a window on the desktop while this runs; the keyboard focus goes
+back to the window that had it.
 
 With CHECK_COMPOSITOR=weston, a nested weston in kiosk mode takes niri's
 place, with a touchscreen that build/touch.so drives from the FIFO in the
@@ -110,14 +119,22 @@ try:
         with open(f"{out}/viewer.log", "w") as log:
             procs.append(subprocess.Popen([VIEWER, frames], env=inner, stdout=log, stderr=subprocess.STDOUT))
         wait_for(lambda: os.path.exists(frames), "frames socket")
-    with open(f"{out}/producer.log", "w") as log:
+    with open(f"{out}/{'emacs' if kind == 'emacs' else 'producer'}.log", "w") as log:
         if kind == "emacs":
+            # Gecko's output is kept as it comes: a test that is ended has
+            # no time to write it.
             start = (f'(progn (evil-mode 1) (gecko-demo "{GECKO}" "{url}")'
-                     f' (run-with-timer {seconds * 0.5} nil (lambda () {elisp})))')
+                     ' (set-process-filter (car gecko--processes)'
+                     '  (lambda (process output)'
+                     f'   (write-region output nil "{out}/gecko.log" t (quote quiet))'
+                     '   (internal-default-process-filter process output)))'
+                     f' {elisp})')
             load_path = [argument for directory in os.environ.get("HOST_LOAD_PATH", "").split(":")
                          if directory for argument in ("-L", directory)]
             producer = subprocess.Popen([emacs, "-Q", *load_path, "-L", HOST_LISP, "-l", "gecko", "--eval", start],
-                                        env=dict(inner, **gecko_vars), stdout=log, stderr=subprocess.STDOUT)
+                                        env=dict(inner, GECKO_TEST_OUT=out, EMACS_GECKO_CONSOLE="1",
+                                                 **gecko_vars),
+                                        stdout=log, stderr=subprocess.STDOUT)
         elif kind == "gecko":
             # Gecko gets no Wayland display at all.
             gecko_env = {k: v for k, v in env.items() if k != "WAYLAND_DISPLAY"}
@@ -131,17 +148,27 @@ try:
                                         env={k: v for k, v in env.items() if k != "WAYLAND_DISPLAY"},
                                         stdout=log, stderr=subprocess.STDOUT)
         procs.append(producer)
-    time.sleep(seconds * 0.7)
-    windows = [] if weston else json.loads(
-        subprocess.run(["niri", "msg", "-j", "windows"], env=inner,
-                       capture_output=True, text=True).stdout or "[]")
-    print("windows:", [(w["id"], w.get("title"), w.get("app_id")) for w in windows])
-    for w in windows:
-        shot = f"{out}/shot-{w['id']}.png"
-        r = subprocess.run(["niri", "msg", "action", "screenshot-window", "--id", str(w["id"]),
-                            "--path", shot], env=inner, capture_output=True, text=True)
-        print("screenshot:", shot, r.returncode, r.stderr.strip())
-    time.sleep(seconds * 0.3)
+    status = 0
+    if kind == "emacs":
+        try:
+            status = producer.wait(seconds)
+        except subprocess.TimeoutExpired:
+            print(f"Emacs still runs after {seconds:g} seconds")
+            status = 2
+    else:
+        time.sleep(seconds * 0.7)
+    if kind != "emacs" or status == 2:
+        windows = [] if weston else json.loads(
+            subprocess.run(["niri", "msg", "-j", "windows"], env=inner,
+                           capture_output=True, text=True).stdout or "[]")
+        print("windows:", [(w["id"], w.get("title"), w.get("app_id")) for w in windows])
+        for w in windows:
+            shot = f"{out}/shot-{w['id']}.png"
+            r = subprocess.run(["niri", "msg", "action", "screenshot-window", "--id", str(w["id"]),
+                                "--path", shot], env=inner, capture_output=True, text=True)
+            print("screenshot:", shot, r.returncode, r.stderr.strip())
+    if kind != "emacs":
+        time.sleep(seconds * 0.3)
     if kind == "gecko":
         producer.wait()
 finally:
@@ -153,3 +180,4 @@ finally:
         except subprocess.TimeoutExpired:
             p.kill()
     shutil.rmtree(runtime, ignore_errors=True)
+sys.exit(status)
