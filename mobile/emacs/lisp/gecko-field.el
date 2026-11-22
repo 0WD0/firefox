@@ -196,7 +196,10 @@ key by key."
             (set-window-buffer window gecko--field-buffer)
             (set-window-dedicated-p window t)
             (set-window-parameter window 'mode-line-format 'none)
-            (set-window-parameter window 'header-line-format 'none)))
+            (set-window-parameter window 'header-line-format 'none))
+          ;; Emacs made it for a window with a mode line, two lines high,
+          ;; and its growing to that undoes the size asked for below.
+          (run-at-time 0 nil #'gecko--show-field-frame))
         ;; The keyboard reaches it through the frame that has the session.
         (unless (eq (frame-parent gecko--field-frame) parent)
           (set-frame-parameter gecko--field-frame 'parent-frame parent))
