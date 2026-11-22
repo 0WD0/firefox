@@ -30,6 +30,18 @@
      ((equal (gecko-test-page "box") (append '(0 0) (screen-test--window)))
       . t)
      ((gecko-test-local 'evil-state) . insert)))
+   ;; The keys of insert state reach it.
+   ((gecko-test-feed 'left ?x)
+    (((gecko-test-page "keys") . (("ArrowLeft" 37) ("x" 88)))))
+   ;; It stays so, and still fills the window, when the window's size changes.
+   ((split-window-right)
+    (((gecko-test-page "full") . t)
+     ((equal (gecko-test-page "box") (append '(0 0) (screen-test--window)))
+      . t)))
+   ((delete-other-windows)
+    (((gecko-test-page "full") . t)
+     ((equal (gecko-test-page "box") (append '(0 0) (screen-test--window)))
+      . t)))
    ((gecko-test-click 40 30)
     (((gecko-test-page "full") . :false)
      ((gecko-test-page "box") . (0 0 400 225))))

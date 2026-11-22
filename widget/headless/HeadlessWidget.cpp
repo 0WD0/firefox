@@ -374,7 +374,11 @@ void HeadlessWidget::SetSizeMode(nsSizeMode aMode) {
   }
 
   if (aMode == nsSizeMode_Normal && mSizeMode == nsSizeMode_Fullscreen) {
-    MakeFullScreen(false);
+    // AppWindow asks for this whenever it is resized, and the host resizes
+    // the view of a fullscreen page as it does any other.
+    if (!mHostView) {
+      MakeFullScreen(false);
+    }
     return;
   }
 

@@ -19,12 +19,15 @@
 <div id="column"><div id="player"><button id="go">full</button></div></div>
 <script>
   const player = document.getElementById("player");
+  const keys = [];
+  player.onkeydown = event => keys.push([event.key, event.keyCode]);
   const show = () => {
     const box = player.getBoundingClientRect();
     document.title = JSON.stringify({
       full: document.fullscreenElement == player,
       box: [box.x, box.y, box.width, box.height],
       view: [innerWidth, innerHeight],
+      keys,
     });
   };
   document.getElementById("go").onclick = () =>
