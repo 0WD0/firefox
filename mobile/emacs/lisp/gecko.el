@@ -104,6 +104,10 @@
   "The Gecko `gecko-browse' starts, a file or a program on `exec-path'."
   :type 'file)
 
+(defcustom gecko-completion-limit 100
+  "How many bookmarks and pages of the history completion offers."
+  :type 'natnum)
+
 (defcustom gecko-profile-directory (locate-user-emacs-file "gecko/")
   "Where Gecko keeps the browser profile: history, cookies, logins."
   :type 'directory)
@@ -757,13 +761,124 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
   (seq-find (lambda (page) (equal (buffer-local-value 'gecko--url page) url))
             (hash-table-values gecko--pages)))
 
+;; What is typed for an address completes to the places it may mean, as
+;; in Firefox's address bar and Vimium's: what was typed itself, the open
+;; pages, the bookmarks and the history.  Gecko finds those of the last
+;; two, in the address bar's order, as they are its and may be many, and
+;; the open pages match by the same rule, so Emacs's completion styles
+;; have no part in it.
+
+(defvar gecko--places nil
+  "What was last offered: a hash table from address to (KIND TITLE VISITED).
+KIND is `typed', `page', `bookmark' or `history'.")
+
+(defun gecko--search-places (text)
+  "Return the bookmarks and pages of the history that match TEXT.
+Each is (URL KIND TITLE VISITED).  Gecko starts for it if need be."
+  (unless gecko--processes
+    (gecko--start gecko-program gecko-profile-directory))
+  (let (answer)
+    (with-timeout (10 (error "Gecko did not answer with its places"))
+      (while (not (process-live-p gecko--connection))
+        (accept-process-output nil 0.05))
+      (gecko--request "Emacs:Places:Search"
+                      `((text . ,text) (limit . ,gecko-completion-limit))
+                      (lambda (data ok) (setq answer (list ok data))))
+      (while (not answer)
+        (accept-process-output gecko--connection 0.05)))
+    (unless (car answer)
+      (error "%s" (cadr answer)))
+    (mapcar (lambda (place)
+              (list (gethash "url" place)
+                    (if (eq (gethash "bookmarked" place) t) 'bookmark 'history)
+                    (gethash "title" place)
+                    (gethash "visited" place)))
+            (cadr answer))))
+
+(defun gecko--matches-p (words &rest texts)
+  "Return non-nil if each of WORDS begins a word of one of TEXTS.
+That is how Places matches; a word that is not ASCII may be anywhere."
+  (let ((case-fold-search t))
+    (seq-every-p
+     (lambda (word)
+       (let ((regexp (concat (and (string-match-p "\\`[[:ascii:]]+\\'" word)
+                                  "\\(?:\\`\\|[^[:alnum:]]\\)")
+                             (regexp-quote word))))
+         (seq-some (lambda (text) (string-match-p regexp text)) texts)))
+     words)))
+
+(defun gecko--search-pages (text)
+  "Return the open pages that match TEXT, the ones used last first.
+Each is (URL KIND TITLE VISITED).  The page the minibuffer was entered
+from is not among them."
+  (let ((words (split-string text))
+        (from (window-buffer (minibuffer-selected-window))))
+    (cl-loop for buffer in (buffer-list)
+             for url = (buffer-local-value 'gecko--url buffer)
+             for title = (buffer-local-value 'gecko--title buffer)
+             when (and url (not (eq buffer from))
+                       (gecko--matches-p words url (or title "")))
+             collect (list url 'page title nil))))
+
+(defun gecko--complete-url (text)
+  "Return the addresses TEXT may mean, and note in `gecko--places' what they are."
+  (setq gecko--places (make-hash-table :test #'equal))
+  (let (urls)
+    (dolist (place `(,@(unless (string-blank-p text) `((,text typed nil nil)))
+                     ,@(gecko--search-pages text)
+                     ,@(gecko--search-places text)))
+      (pcase (gethash (car place) gecko--places)
+        ('nil (push (car place) urls)
+              (puthash (car place) (cdr place) gecko--places))
+        ;; What was typed is the address of one of the others.
+        (`(typed . ,_) (puthash (car place) (cdr place) gecko--places))))
+    (nreverse urls)))
+
+(defun gecko--affix-urls (urls)
+  "Return URLS each with what it is and its title before it and its day after."
+  (let ((width (/ (frame-width) 3)))
+    (mapcar
+     (lambda (url)
+       (pcase-let ((`(,kind ,title ,visited) (gethash url gecko--places)))
+         (list url
+               (concat
+                (propertize (format "%-9s" (if (eq kind 'typed) "" kind))
+                            'face 'completions-annotations)
+                (truncate-string-to-width (if (stringp title) title "")
+                                          width nil ?\s t)
+                "  ")
+               (if (and visited (> visited 0))
+                   (propertize (format-time-string "  %F" visited)
+                               'face 'completions-annotations)
+                 ""))))
+     urls)))
+
+(defun gecko--url-table (string _predicate action)
+  "Complete STRING to the addresses it may mean; see `completing-read'."
+  (pcase action
+    ('metadata `(metadata (category . gecko-url)
+                          (affixation-function . gecko--affix-urls)
+                          (display-sort-function . identity)
+                          (cycle-sort-function . identity)))
+    ('t (gecko--complete-url string))
+    ('lambda t)))
+
+(defun gecko--try-url (string _table _predicate point)
+  "Leave STRING as it is: the addresses it is in do not begin with it."
+  (cons string point))
+
+(defun gecko--all-urls (string table predicate _point)
+  "Return what TABLE has for all of STRING."
+  (funcall table string predicate t))
+
+(add-to-list 'completion-styles-alist
+             '(gecko-url gecko--try-url gecko--all-urls
+                         "The places Gecko and its pages have for what is typed."))
+(add-to-list 'completion-category-defaults '(gecko-url (styles gecko-url)))
+
 (defun gecko--read-url (prompt &optional default)
-  "Read a URL with PROMPT, completing those of the pages."
-  (completing-read prompt
-                   (delete-dups (mapcar (lambda (page)
-                                          (buffer-local-value 'gecko--url page))
-                                        (hash-table-values gecko--pages)))
-                   nil nil nil nil default))
+  "Read a URL with PROMPT, completing to the places it may mean."
+  (completing-read prompt #'gecko--url-table nil nil nil nil default))
 
 (defun gecko-open (url)
   "Show URL in this page, or switch to another page that shows it."
