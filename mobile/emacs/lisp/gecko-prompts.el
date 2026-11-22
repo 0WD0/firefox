@@ -99,7 +99,8 @@ question the user leaves or Gecko takes back, by default none."
     (while gecko--questions
       (pcase-let ((`(,page ,id ,function ,callback ,left)
                    (pop gecko--questions)))
-        (setq gecko--asking id)
+        (setq gecko--asking id
+              gecko--asking-page page)
         (gecko--answer
          callback
          (unwind-protect
@@ -107,11 +108,14 @@ question the user leaves or Gecko takes back, by default none."
                       (catch 'gecko--dismissed
                         (condition-case nil
                             (with-current-buffer page
+                              ;; The answer is typed in Emacs.
+                              (gecko-leave-direct)
                               (let ((use-dialog-box nil))
                                 (funcall function)))
                           (quit nil))))
                  left)
-           (setq gecko--asking nil)))))))
+           (setq gecko--asking nil
+                 gecko--asking-page nil)))))))
 
 (defun gecko--choice (prompt choices)
   "Ask PROMPT with CHOICES, a list of (LABEL . VALUE), and return a VALUE.

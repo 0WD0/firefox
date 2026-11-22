@@ -38,9 +38,13 @@
     (((gecko-test-page "confirm") . t) (prompt-test--asked . ("button"))))
    ((prompt-test--click 105 "yz\r")
     (((gecko-test-page "prompt") . "xyz") (prompt-test--asked . ("text"))))
-   ((prompt-test--click 145 "mo\t\r")
-    (((gecko-test-page "select") . "three")
-     (prompt-test--asked . ("choice"))))
+   ;; The choices stay until the user has chosen: answering is no leaving
+   ;; of the page, at which Gecko takes them back.
+   ((prompt-test--click 145 "")
+    (((minibuffer-depth) . 1) (prompt-test--asked . ("choice")))
+    :settle 1)
+   ((gecko-test-feed-string "mo\t\r")
+    (((gecko-test-page "select") . "three")))
    ((prompt-test--click 225 "red\r")
     (((gecko-test-page "color") . "#ff0000")
      (prompt-test--asked . ("color"))))
