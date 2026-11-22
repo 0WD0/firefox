@@ -163,6 +163,67 @@ only where it gets keys, and this command runs it from any key."
    "Emacs:Extensions:RunCommand" `((extension . ,extension) (name . ,name))
    (format "The command %s" name)))
 
+;; The buttons extensions have in other browsers' toolbars, and beside the
+;; address for some pages only.  A button either tells its extension it
+;; was clicked or opens a page of the extension's, its popup.
+
+(defvar gecko--extension-popup nil "The page of the popup of an extension.")
+
+(defun gecko--show-extension-popup (url)
+  "Show the popup of an extension, the page at URL, for the current page."
+  (when (buffer-live-p gecko--extension-popup)
+    (kill-buffer gecko--extension-popup))
+  (setq gecko--extension-popup
+        (gecko--new-page 'popup nil `((uri . ,url) (flags . 0))
+                         (current-buffer) url
+                         ;; Gecko's name for such a session.
+                         '((isExtensionPopup . t)))))
+
+(defun gecko-extension-action (extension kind)
+  "Click the button of EXTENSION, the id of one, for the current page.
+KIND is \"BrowserAction\" for its button in the toolbar and
+\"PageAction\" for the one beside the address.  If the button has a
+popup, show it."
+  (interactive
+   (let (actions)
+     (gecko--extension-request
+      "Emacs:Extensions:Actions" :null "Listing the buttons of extensions"
+      (lambda (answer)
+        (setq actions
+              (or (mapcar
+                   (lambda (action)
+                     (cons (format "%s%s" (gethash "title" action)
+                                   (let ((badge (gethash "badge" action)))
+                                     (if (equal badge "") ""
+                                       (format " [%s]" badge))))
+                           (list (gethash "extension" action)
+                                 (gethash "kind" action))))
+                   (gethash "actions" answer))
+                  t))))
+     (with-timeout (5 (error "Gecko did not list the buttons"))
+       (while (not actions)
+         (accept-process-output gecko--connection 0.05)))
+     (when (eq actions t)
+       (user-error "No extension has a button for this page"))
+     (cdr (assoc (completing-read "Button of an extension: " actions nil t)
+                 actions))))
+  (let ((page (current-buffer)))
+    (gecko--extension-request
+     (format "GeckoView:%s:Click" kind) `((extensionId . ,extension))
+     "The button"
+     (lambda (popup)
+       (when (and (stringp popup) (buffer-live-p page))
+         (with-current-buffer page
+           (gecko--show-extension-popup popup)))))))
+
+;; An extension opens its popup itself too, and so does its key for the
+;; button.
+(gecko--on '("GeckoView:BrowserAction:OpenPopup" "GeckoView:PageAction:OpenPopup")
+           (lambda (_event data _message)
+             (let ((popup (gethash "popupUri" data)))
+               (when (stringp popup)
+                 (gecko--show-extension-popup popup)))))
+
 (defun gecko--amo-page (url)
   "Return the name addons.mozilla.org gives the extension of the page URL."
   (and url
