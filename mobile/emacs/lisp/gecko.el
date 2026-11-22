@@ -13,7 +13,8 @@
 ;; of Gecko's sessions, a page, shows over the windows of a buffer of its
 ;; own.  `gecko-browse' shows a URL in a new page, starting `gecko-program'
 ;; with the browser profile in `gecko-profile-directory' the first time;
-;; killing a page's buffer closes it, and Gecko stops with the last one.
+;; killing a page's buffer closes it, and Gecko stops with the last one
+;; unless it downloads.
 ;; Tests start a throwaway Gecko:
 ;;
 ;;     emacs -Q -L EVIL -L . -l gecko \
@@ -1543,7 +1544,15 @@ page."
   (remhash gecko--id gecko--pages)
   (when (and (process-live-p gecko--connection) (not gecko--asleep))
     (gecko--send `((t . "close") (id . ,gecko--id))))
-  (when (hash-table-empty-p gecko--pages)
+  (gecko--rest))
+
+(defvar gecko--busy-functions nil
+  "Functions of which one returns non-nil if Gecko is to stay without pages.")
+
+(defun gecko--rest ()
+  "Stop Gecko if it has no pages and nothing else to do."
+  (when (and gecko--processes (hash-table-empty-p gecko--pages)
+             (not (run-hook-with-args-until-success 'gecko--busy-functions)))
     (gecko--quit)))
 
 (defun gecko--start (binary profile)
@@ -1562,6 +1571,7 @@ page."
            :coding 'utf-8 :noquery t :filter #'gecko--filter
            :log (lambda (_server connection _message)
                   (setq gecko--connection connection)
+                  (run-hooks 'gecko--connect-hook)
                   ;; The pages made before Gecko came.
                   (mapc #'gecko--open-session
                         (hash-table-values gecko--pages))))
@@ -1594,6 +1604,7 @@ Gecko keeps its browser profile in PROFILE, by default a throwaway one."
     (gecko--quit)))
 
 (defvar gecko--quit-hook nil "Run as Gecko stops.")
+(defvar gecko--connect-hook nil "Run once Gecko takes messages.")
 
 (defun gecko--quit ()
   "Stop Gecko and forget its pages."
@@ -1633,6 +1644,7 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-extensions)
 (require 'gecko-video)
 (require 'gecko-sleep)
+(require 'gecko-downloads)
 (with-eval-after-load 'embark
   (require 'gecko-embark))
 

@@ -16,7 +16,7 @@ Embark and video.el in the monorepo unless HOST_LOAD_PATH names their
 directories.
 """
 
-import argparse, http.server, os, shutil, subprocess, sys, threading
+import argparse, http.server, os, shutil, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "../../../.."))
@@ -30,6 +30,7 @@ CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.
 TESTS = {
     "code": {},
     "commands": {"http": True},
+    "download": {"http": True},
     "embark": {"page": "history-test.html", "http": True},
     "history": {"http": True},
     "input": {},
@@ -66,11 +67,41 @@ env["HOST_LOAD_PATH"] += os.pathsep + HERE
 server = None
 if any(TESTS[name].get("http") for name in names):
     class handler(http.server.SimpleHTTPRequestHandler):
+        # Gecko takes up a download where it stopped only from such a server.
+        protocol_version = "HTTP/1.1"
+
         def __init__(self, *arguments):
             super().__init__(*arguments, directory=HERE)
 
         def log_message(self, *_):
             pass
+
+        # For the downloads: a file is one to save if asked for with
+        # ?attach, and slow.bin comes slowly, from where a range says.
+        def end_headers(self):
+            if self.path.endswith("?attach"):
+                self.send_header("Content-Disposition", "attachment")
+            super().end_headers()
+
+        def do_GET(self):
+            if self.path != "/slow.bin":
+                return super().do_GET()
+            size, piece = 4 << 20, 64 << 10
+            start = int((self.headers.get("Range") or "bytes=0-")[6:].split("-")[0])
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size - start))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", '"slow"')
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+            self.end_headers()
+            try:
+                for _ in range(start, size, piece):
+                    self.wfile.write(bytes(min(piece, size - _)))
+                    time.sleep(0.1)
+            except OSError:
+                pass
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 

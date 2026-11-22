@@ -19,9 +19,11 @@
 ;; The last two have Embark's actions on URLs, and to be opened in this
 ;; page, a new one, in another window, in a frame or in the background, to
 ;; be bookmarked or to have the bookmark removed, to be forgotten alone or
-;; with its site, and to have the title or a link of Org's copied.
+;; with its site, to be downloaded, and to have the title or a link of
+;; Org's copied.
 ;;
-;; In the buffer of a page, the page is a target too.
+;; In the buffer of a page, the page is a target too, and in the list of
+;; downloads the download of the line, with `gecko-embark-download-map'.
 ;;
 ;; But for the action RET does, these maps bind no keys: the actions are
 ;; under events named for them, so that Embark lists them and its help
@@ -63,6 +65,7 @@ Each of ACTIONS is under the event of its own name."
   (gecko-embark--map embark-url-map #'gecko-browse
                      #'gecko-open #'gecko-browse #'gecko-browse-other-window
                      #'gecko-browse-other-frame #'gecko-browse-background
+                     #'gecko-download
                      #'gecko-bookmark #'gecko-forget #'gecko-forget-site
                      #'gecko-copy-title #'gecko-copy-org-link)
   "Embark's actions on an address of Gecko's history, or one typed.")
@@ -78,6 +81,23 @@ Each of ACTIONS is under the event of its own name."
                      #'switch-to-buffer-other-frame
                      #'gecko-sleep #'gecko-page-bookmark #'gecko-page-copy-url)
   "Embark's actions on an open page, which is its buffer.")
+
+(defvar gecko-embark-download-map
+  (gecko-embark--map embark-general-map #'gecko-download-open
+                     #'gecko-download-open #'gecko-download-open-externally
+                     #'gecko-download-dired #'gecko-download-copy-url
+                     #'gecko-download-pause #'gecko-download-resume
+                     #'gecko-download-cancel #'gecko-download-unblock
+                     #'gecko-download-delete-file #'gecko-download-remove)
+  "Embark's actions on a download, a line of the list of Gecko's.
+They act on the download of the line.")
+
+(defun gecko-embark-target-download ()
+  "Return the download of the list's line as a target of Embark's."
+  (when-let* (((derived-mode-p 'gecko-downloads-mode))
+              (download (gethash (tabulated-list-get-id) gecko--downloads)))
+    `(gecko-download ,(gecko--download-name download)
+                     ,(pos-bol) . ,(pos-eol))))
 
 (defun gecko-embark--refine (_type url)
   "Return what the address URL that completion offers is to Embark."
@@ -97,8 +117,11 @@ Each of ACTIONS is under the event of its own name."
 (setf (alist-get 'gecko-url embark-transformer-alist) #'gecko-embark--refine
       (alist-get 'gecko-url embark-keymap-alist) 'gecko-embark-url-map
       (alist-get 'gecko-bookmark embark-keymap-alist) 'gecko-embark-bookmark-map
-      (alist-get 'gecko-page embark-keymap-alist) 'gecko-embark-page-map)
+      (alist-get 'gecko-page embark-keymap-alist) 'gecko-embark-page-map
+      (alist-get 'gecko-download embark-keymap-alist)
+      'gecko-embark-download-map)
 (add-hook 'embark-target-finders #'gecko-embark-target-page)
+(add-hook 'embark-target-finders #'gecko-embark-target-download)
 
 ;; What is offered changes with these, where the minibuffer stays.
 (dolist (action '(gecko-sleep gecko-bookmark gecko-page-bookmark
