@@ -145,6 +145,7 @@ A page begins without one.")
 (defvar-local gecko--focused nil
   "Whether the session has the keyboard; `unknown' at first.")
 (defvar gecko--tab nil "The page extensions take for the active tab.")
+(defvar gecko--asking-page nil "The page whose question the user answers.")
 (defvar gecko--callbacks (make-hash-table)
   "Functions that wait for Gecko's reply, by callback number.
 Each takes the reply's data and whether it is a success.")
@@ -184,8 +185,14 @@ view last had there."
 (defun gecko--place (&rest _)
   "Keep each page as large as its window, and drawing while it has one."
   (let ((selected (window-buffer)))
-    ;; Editing the copy of its field is working in the page too.
+    ;; Editing the copy of its field is working in the page too, and so is
+    ;; answering what it asks: Gecko takes back the choices of a field of a
+    ;; page that loses the keyboard.
     (setq selected (or (buffer-local-value 'gecko--page selected) selected))
+    (when (and (minibufferp selected)
+               (eq (window-buffer (minibuffer-selected-window))
+                   gecko--asking-page))
+      (setq selected gecko--asking-page))
     (dolist (page (hash-table-values gecko--pages))
       (with-current-buffer page
         (when gecko--view
