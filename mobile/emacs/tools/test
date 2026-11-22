@@ -28,6 +28,7 @@ CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.
 TESTS = {
     "code": {},
     "commands": {"http": True},
+    "history": {"http": True},
     "input": {},
     "login": {"http": True},
     "pages": {},

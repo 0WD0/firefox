@@ -1,0 +1,90 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+
+/**
+ * The pages the user has been to and the bookmarks, for the host: what the
+ * desktop's address bar asks Places.  The host sends the runtime
+ *
+ *   Emacs:Places:Search {text, limit} -> [{url, title, bookmarked, visited}]
+ *       The pages that match TEXT as the address bar has them match, every
+ *       word of it at the start of a word of the address, the title or the
+ *       tags, the ones the user goes to most and latest first, at most
+ *       LIMIT.  TITLE is the bookmark's if the page has one and may be
+ *       null; VISITED is the last visit in seconds since the epoch, 0 for
+ *       none.
+ */
+
+const lazy = {};
+ChromeUtils.defineESModuleGetters(lazy, {
+  EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
+  PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
+});
+
+// UrlbarProviderPlaces's query, without the open pages, which the host
+// knows.
+const SEARCH = `
+  SELECT h.url, h.title, h.last_visit_date,
+         ( SELECT dateAdded FROM moz_bookmarks WHERE fk = h.id
+         ) AS bookmarkDate,
+         ( SELECT title FROM moz_bookmarks WHERE fk = h.id AND title NOTNULL
+           ORDER BY lastModified DESC LIMIT 1
+         ) AS btitle,
+         ( SELECT GROUP_CONCAT(t.title ORDER BY t.title)
+           FROM moz_bookmarks b
+           JOIN moz_bookmarks t ON t.id = +b.parent AND t.parent = :tags
+           WHERE b.fk = h.id
+         ) AS tags
+  FROM moz_places h
+  WHERE h.frecency <> 0
+    AND CASE WHEN bookmarkDate
+      THEN AUTOCOMPLETE_MATCH(:text, h.url, IFNULL(btitle, h.title), tags,
+                              h.visit_count, h.typed, 1, 0,
+                              :match, :behavior, NULL)
+      ELSE AUTOCOMPLETE_MATCH(:text, h.url, h.title, '',
+                              h.visit_count, h.typed, 0, 0,
+                              :match, :behavior, NULL)
+      END
+  ORDER BY h.frecency DESC, h.id DESC
+  LIMIT :limit`;
+
+export class EmacsPlaces {
+  QueryInterface = ChromeUtils.generateQI([
+    "nsIObserver",
+    "nsIGeckoViewEventListener",
+  ]);
+
+  observe() {
+    lazy.EventDispatcher.instance.registerListener(this, [
+      "Emacs:Places:Search",
+    ]);
+  }
+
+  onEvent(event, data, callback) {
+    this.#search(data).then(
+      answer => callback.onSuccess(answer),
+      error => callback.onError(String(error))
+    );
+  }
+
+  async #search({ text, limit }) {
+    const { BEHAVIOR_HISTORY, BEHAVIOR_BOOKMARK, MATCH_BOUNDARY } =
+      Ci.mozIPlacesAutoComplete;
+    const database = await lazy.PlacesUtils.promiseDBConnection();
+    const rows = await database.executeCached(SEARCH, {
+      // The addresses are matched without their schemes, as the address
+      // bar matches them.
+      text: text.replace(/^[a-z][a-z0-9+.-]*:\/\/(?=\S)/i, ""),
+      limit,
+      tags: lazy.PlacesUtils.tagsFolderId,
+      match: MATCH_BOUNDARY,
+      behavior: BEHAVIOR_HISTORY | BEHAVIOR_BOOKMARK,
+    });
+    return rows.map(row => ({
+      url: row.getResultByName("url"),
+      title: row.getResultByName("btitle") ?? row.getResultByName("title"),
+      bookmarked: !!row.getResultByName("bookmarkDate"),
+      visited: Math.floor(row.getResultByName("last_visit_date") / 1e6),
+    }));
+  }
+}
