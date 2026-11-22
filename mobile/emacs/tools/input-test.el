@@ -302,6 +302,10 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "scroll") . 0)))
     ((input-test--feed 'escape)
      (((input-test--state) . motion) ((input-test--page "escapes") . 1)))
+    ;; The key after Evil's key for a command of Emacs's is the page's.
+    ((input-test--feed ?\\ 'S-return)
+     (((input-test--page "enters") . "S-RET ")
+      ((input-test--state) . motion)))
     ;; Following the link labelled d, then going back and forth.
     ((progn (input-test--feed ?d) (gecko-follow-hint))
      (((input-test--page "hash") . "#there")))
@@ -361,7 +365,7 @@ The Emacs frame is taken to be in the corner of the output."
      (((input-test--page "text") . "x 中kl") ((input-test--field) . "x 中kl")))
     ;; Return goes to the page, with its modifiers.
     ((input-test--feed 'S-return 'C-return 'return)
-     (((input-test--page "enters") . "S-RET C-RET RET ")
+     (((input-test--page "enters") . "S-RET S-RET C-RET RET ")
       ((input-test--field) . "x 中kl")))
     ((input-test--screenshot "in-page")
      ())
