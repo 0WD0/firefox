@@ -38,6 +38,7 @@ XPCOM_MANIFESTS += [
 EXTRA_JS_MODULES += [
     "EmacsAccount.sys.mjs",
     "EmacsCommand.sys.mjs",
+    "EmacsDownloads.sys.mjs",
     "EmacsHostChannel.sys.mjs",
     "EmacsIcons.sys.mjs",
     "EmacsLink.sys.mjs",
