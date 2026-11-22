@@ -216,6 +216,8 @@ view last had there."
       (gecko-leave-direct))
     (gecko--event "GeckoView:SetFocused"
                        `((focused . ,(gecko--bool focused))))
+    (when focused
+      (gecko--send `((t . "focus") (id . ,gecko--id))))
     ;; The tab extensions act on when not told which is the page that had
     ;; the keyboard last; a page with a session of another kind, such as an
     ;; extension's popup, is no tab of theirs.

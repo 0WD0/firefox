@@ -136,7 +136,6 @@ export class EmacsHostChannel {
     );
     // The child takes orders from here and says only whether the mouse
     // selected text, so web pages may have it.
-    Services.console.registerListener({ observe(m) { if (/ullscreen|full-screen/i.test(m.message)) dump("XXXCONSOLE " + m.message + "\n"); } });
     ChromeUtils.registerWindowActor("EmacsCommand", {
       parent: { esModuleURI: "resource://gre/modules/EmacsCommand.sys.mjs" },
       child: {
@@ -144,8 +143,6 @@ export class EmacsHostChannel {
         events: {
           focusin: {},
           mouseup: { capture: true, mozSystemGroup: true },
-          mousedown: { capture: true, mozSystemGroup: true },
-          click: { capture: true, mozSystemGroup: true },
         },
       },
       safeForUntrustedWebProcess: true,
@@ -418,6 +415,11 @@ export class EmacsHostChannel {
         this.#windows
           .get(`view:${message.id}`)
           .resizeTo(message.width, message.height);
+        break;
+      case "focus":
+        // The window of the page that has the keyboard is Gecko's active
+        // one: a page elsewhere may not, for one, go fullscreen.
+        this.#windows.get(`view:${message.id}`).focus();
         break;
       case "page": {
         const { browser } = this.#windows.get(`view:${message.id}`);

@@ -61,7 +61,13 @@
       ((buffer-local-value 'evil-state (screen-test--buffer)) . insert)))
     ((screen-test--click 40 30)
      (((screen-test--page "full") . :false)
-      ((screen-test--page "box") . (0 0 400 225))))))
+      ((screen-test--page "box") . (0 0 400 225))))
+    ;; So it does while other pages are open: Gecko lets only the page of
+    ;; its active window, which is the one with the keyboard.
+    ((gecko-browse "about:blank") ())
+    ((switch-to-buffer (screen-test--buffer)) ())
+    ((screen-test--click 40 30)
+     (((screen-test--page "full") . t)))))
 
 (defun screen-test--step (steps expects)
   "Check EXPECTS of the step before, then do the first of STEPS."
