@@ -127,6 +127,42 @@ Reverting the buffer asks Gecko again."
           (user-error "Gecko has no extensions"))
         (cdr (assoc (completing-read prompt extensions nil t) extensions))))))
 
+(defun gecko-extension-command (extension name)
+  "Run the command NAME that EXTENSION, the id of one, declares.
+That is what the key the extension suggests for it does in other
+browsers, on the page that has the keyboard; here the page gets that key
+only where it gets keys, and this command runs it from any key."
+  (interactive
+   (let (commands)
+     (gecko--extension-request
+      "Emacs:Extensions:Commands" :null "Listing the commands of extensions"
+      (lambda (answer)
+        (setq commands
+              (or (mapcar
+                   (lambda (command)
+                     (cons (format "%s: %s%s" (gethash "title" command)
+                                   (let ((description
+                                          (gethash "description" command)))
+                                     (if (stringp description) description
+                                       (gethash "name" command)))
+                                   (let ((key (gethash "shortcut" command)))
+                                     (if (member key '("" :null)) ""
+                                       (format " (%s)" key))))
+                           (list (gethash "extension" command)
+                                 (gethash "name" command))))
+                   (gethash "commands" answer))
+                  t))))
+     (with-timeout (5 (error "Gecko did not list the commands"))
+       (while (not commands)
+         (accept-process-output gecko--connection 0.05)))
+     (when (eq commands t)
+       (user-error "No extension declares a command"))
+     (cdr (assoc (completing-read "Command of an extension: " commands nil t)
+                 commands))))
+  (gecko--extension-request
+   "Emacs:Extensions:RunCommand" `((extension . ,extension) (name . ,name))
+   (format "The command %s" name)))
+
 (defun gecko--amo-page (url)
   "Return the name addons.mozilla.org gives the extension of the page URL."
   (and url

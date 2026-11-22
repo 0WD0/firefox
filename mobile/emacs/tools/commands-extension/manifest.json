@@ -1,0 +1,14 @@
+{
+  "manifest_version": 2,
+  "name": "Commands test",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "commands-test@emacs" } },
+  "permissions": ["activeTab"],
+  "background": { "scripts": ["background.js"] },
+  "commands": {
+    "mark": {
+      "suggested_key": { "default": "Alt+Shift+M" },
+      "description": "Mark the page"
+    }
+  }
+}
