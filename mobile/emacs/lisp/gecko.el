@@ -358,6 +358,8 @@ to an end.  What scrolls is what can scroll that way nearest the focus."
   "<remap> <self-insert-command>" #'ignore
   "<remap> <evil-force-normal-state>"
   (lambda () (interactive) (gecko--keys "<escape>"))
+  ;; Emacs has no commands for a page, which the next key is for instead.
+  "<remap> <evil-execute-in-emacs-state>" #'gecko-send-next-key
   "<remap> <evil-next-line>" (gecko--scrolling 'line 1)
   "<remap> <evil-previous-line>" (gecko--scrolling 'line -1)
   "<remap> <evil-forward-char>" (gecko--scrolling 'character 1)
