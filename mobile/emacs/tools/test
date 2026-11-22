@@ -11,8 +11,9 @@ Without names it runs them all.  Each runs in a compositor of its own, as
 frames/check.py has it, and leaves its files in DIRECTORY/NAME, by default
 under $XDG_CACHE_HOME/gecko-emacs/test: see gecko-test.el for what they
 are.  The Gecko is the one mobile/emacs/tools/mach built if there is one,
-else gecko-emacs on PATH; the Emacs is emacs on PATH, and finds Evil and
-video.el in the monorepo unless HOST_LOAD_PATH names their directories.
+else gecko-emacs on PATH; the Emacs is emacs on PATH, and finds Evil,
+Embark and video.el in the monorepo unless HOST_LOAD_PATH names their
+directories.
 """
 
 import argparse, http.server, os, shutil, subprocess, sys, threading
@@ -29,6 +30,7 @@ CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.
 TESTS = {
     "code": {},
     "commands": {"http": True},
+    "embark": {"page": "history-test.html", "http": True},
     "history": {"http": True},
     "input": {},
     "login": {"http": True},
@@ -57,7 +59,8 @@ if os.path.exists(os.path.join(built, "gecko-emacs")):
     env["PATH"] = built + os.pathsep + env["PATH"]
 env.setdefault("HOST_LOAD_PATH", os.pathsep.join(
     os.path.join(ROOT, directory)
-    for directory in ("emacs-packages/evil", "emacs-packages/goto-chg", "appkit-apps/video.el")))
+    for directory in ("emacs-packages/evil", "emacs-packages/goto-chg", "emacs-packages/compat",
+                      "emacs-packages/embark", "appkit-apps/video.el")))
 env["HOST_LOAD_PATH"] += os.pathsep + HERE
 
 server = None

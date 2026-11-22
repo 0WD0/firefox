@@ -13,11 +13,24 @@
  *       LIMIT.  TITLE is the bookmark's if the page has one and may be
  *       null; VISITED is the last visit in seconds since the epoch, 0 for
  *       none.
+ *   Emacs:Places:Bookmark {url, title}
+ *       Bookmarks the page at URL as TITLE, among the other bookmarks; one
+ *       that is bookmarked gets the title.
+ *   Emacs:Places:Unbookmark {url}
+ *       Removes the bookmarks of the page at URL.
+ *   Emacs:Places:Forget {url}
+ *       Removes the page at URL from the history.
+ *   Emacs:Places:ForgetSite {url} -> site
+ *       Forgets the site of the page at URL, as the desktop's Forget About
+ *       This Site does: its history, cookies, cache, permissions and
+ *       whatever else is kept of it.  SITE is what was forgotten.
  */
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
   EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
+  ForgetAboutSite:
+    "moz-src:///toolkit/components/forgetaboutsite/ForgetAboutSite.sys.mjs",
   PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
 });
 
@@ -57,14 +70,60 @@ export class EmacsPlaces {
   observe() {
     lazy.EventDispatcher.instance.registerListener(this, [
       "Emacs:Places:Search",
+      "Emacs:Places:Bookmark",
+      "Emacs:Places:Unbookmark",
+      "Emacs:Places:Forget",
+      "Emacs:Places:ForgetSite",
     ]);
   }
 
   onEvent(event, data, callback) {
-    this.#search(data).then(
+    this.#handle(event, data).then(
       answer => callback.onSuccess(answer),
       error => callback.onError(String(error))
     );
+  }
+
+  async #handle(event, data) {
+    const { bookmarks, history } = lazy.PlacesUtils;
+    switch (event) {
+      case "Emacs:Places:Search":
+        return this.#search(data);
+      case "Emacs:Places:Bookmark": {
+        const kept = await this.#bookmarks(data.url);
+        if (!kept.length) {
+          return bookmarks.insert({
+            parentGuid: bookmarks.unfiledGuid,
+            url: data.url,
+            title: data.title,
+          });
+        }
+        return Promise.all(
+          kept.map(guid => bookmarks.update({ guid, title: data.title }))
+        );
+      }
+      case "Emacs:Places:Unbookmark":
+        return Promise.all(
+          (await this.#bookmarks(data.url)).map(guid => bookmarks.remove(guid))
+        );
+      case "Emacs:Places:Forget":
+        return history.remove(data.url);
+      case "Emacs:Places:ForgetSite": {
+        const { host } = Services.io.newURI(data.url);
+        await lazy.ForgetAboutSite.removeDataFromBaseDomain(host);
+        return Services.eTLD.getSchemelessSiteFromHost(host);
+      }
+    }
+    return null;
+  }
+
+  // The GUIDs of the bookmarks of the page at URL.
+  async #bookmarks(url) {
+    const guids = [];
+    await lazy.PlacesUtils.bookmarks.fetch({ url }, ({ guid }) =>
+      guids.push(guid)
+    );
+    return guids;
   }
 
   async #search({ text, limit }) {
