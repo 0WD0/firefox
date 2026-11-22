@@ -981,6 +981,85 @@ Majutsu's log do: what is offered stays whole."
       (pop-to-buffer-same-window page)
     (gecko--event "GeckoView:LoadUri" `((uri . ,url) (flags . 0)))))
 
+;; What is done with a place besides going to it.  With Embark these act
+;; on what completion offers; see gecko-embark.el.
+
+(defun gecko--show (url where)
+  "Show the page at URL WHERE: one that shows it, or else a new one.
+WHERE is what `gecko--display-action' takes."
+  (if-let* ((page (gecko--page-showing url)))
+      (pop-to-buffer page (gecko--display-action where))
+    (gecko--new-page where nil `((uri . ,url) (flags . 0)))))
+
+(defun gecko-browse-other-window (url)
+  "Show URL in another window, in a new page unless one shows it."
+  (interactive (list (gecko--read-url "Browse in another window: ")))
+  (gecko--show url 'other))
+
+(defun gecko-browse-other-frame (url)
+  "Show URL in a frame of its own, in a new page unless one shows it."
+  (interactive (list (gecko--read-url "Browse in another frame: ")))
+  (gecko--show url 'window))
+
+(defun gecko-browse-background (url)
+  "Open URL in a new page that no window shows yet."
+  (interactive (list (gecko--read-url "Browse in the background: ")))
+  (gecko--new-page 'background nil `((uri . ,url) (flags . 0))))
+
+(defun gecko--place-title (url)
+  "Return the title of the place at URL, as last offered or as a page has it."
+  (or (seq-find #'stringp
+                (list (cadr (and gecko--places (gethash url gecko--places)))
+                      (and-let* ((page (gecko--page-showing url)))
+                        (buffer-local-value 'gecko--title page))))
+      url))
+
+(defun gecko-copy-title (url)
+  "Copy the title of the place at URL."
+  (interactive (list (gecko--read-url "Copy the title of: " gecko--url)))
+  (kill-new (gecko--place-title url))
+  (message "%s" (current-kill 0)))
+
+(defun gecko-copy-org-link (url)
+  "Copy a link of Org's to URL, described by the title of the place."
+  (interactive (list (gecko--read-url "Copy a link to: " gecko--url)))
+  (kill-new (format "[[%s][%s]]" url (gecko--place-title url)))
+  (message "%s" (current-kill 0)))
+
+(defun gecko-bookmark (url title)
+  "Bookmark URL as TITLE in Gecko; a bookmark of URL gets that title."
+  (interactive
+   (let ((url (gecko--read-url "Bookmark: " gecko--url)))
+     (list url (read-string "Title: " (gecko--place-title url)))))
+  (gecko--fetch "Emacs:Places:Bookmark" `((url . ,url) (title . ,title)))
+  (message "Bookmarked %s" url))
+
+(defun gecko-remove-bookmark (url)
+  "Remove Gecko's bookmarks of URL."
+  (interactive (list (gecko--read-url "Remove the bookmark of: " gecko--url)))
+  (gecko--fetch "Emacs:Places:Unbookmark" `((url . ,url)))
+  (message "Removed the bookmark of %s" url))
+
+(defun gecko-forget (url)
+  "Remove URL from Gecko's history."
+  (interactive (list (gecko--read-url "Forget: ")))
+  (gecko--fetch "Emacs:Places:Forget" `((url . ,url)))
+  (message "Forgot %s" url))
+
+(defun gecko-forget-site (url)
+  "Have Gecko forget the site of URL, as Firefox's Forget About This Site.
+That is not only its pages in the history but its cookies, so that its
+sign-ins end, its cache, its permissions and whatever else Gecko keeps
+of it."
+  (interactive
+   (let ((url (gecko--read-url "Forget the site of: ")))
+     (unless (yes-or-no-p (format "Forget all of the site of %s, its \
+history, cookies and permissions? " url))
+       (user-error "Nothing forgotten"))
+     (list url)))
+  (message "Forgot %s"
+           (gecko--fetch "Emacs:Places:ForgetSite" `((url . ,url)))))
+
 (defconst gecko--ignored-commands
   '(;; Changes to text: the buffer's one character is not the page's.
     evil-change evil-change-line evil-substitute evil-change-whole-line
@@ -1406,9 +1485,19 @@ until it has one.")
     (dolist (line (butlast lines))
       (gecko--receive (json-parse-string line)))))
 
+(defun gecko--display-action (where)
+  "Return the action for `display-buffer' that shows a page WHERE.
+WHERE is `foreground', `other' for another window, `popup' or `window',
+which to a page is a window of its own and so a frame here."
+  (pcase where
+    ('foreground '((display-buffer-same-window) (category . gecko)))
+    ('other '(nil (inhibit-same-window . t) (category . gecko)))
+    ('popup '(nil (category . gecko-popup)))
+    ('window '((display-buffer-pop-up-frame) (category . gecko)))))
+
 (defun gecko--new-page (where &optional id load opener url settings)
   "Make a page for the session ID, a new one by default, and show it WHERE.
-WHERE is `foreground', `background', `popup' or `window'; OPENER is the
+WHERE is `background' or what `gecko--display-action' takes; OPENER is the
 page it comes from, whose window it shows in when in front.  A page in
 the background is only told of, by URL, the address it opens.  Once its
 session is open, the page loads LOAD, GeckoView:LoadUri's data.
@@ -1427,12 +1516,7 @@ page."
                                (with-current-buffer opener (gecko--window)))))
         (gecko--leave-field-frame)
         (select-window window))
-      (pop-to-buffer page (pcase where
-                            ('foreground '((display-buffer-same-window)
-                                           (category . gecko)))
-                            ('popup '(nil (category . gecko-popup)))
-                            ('window '((display-buffer-pop-up-frame)
-                                       (category . gecko))))))
+      (pop-to-buffer page (gecko--display-action where)))
     (when (process-live-p gecko--connection)
       (gecko--open-session page))
     page))
@@ -1546,5 +1630,7 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-extensions)
 (require 'gecko-video)
 (require 'gecko-sleep)
+(with-eval-after-load 'embark
+  (require 'gecko-embark))
 
 ;;; gecko.el ends here
