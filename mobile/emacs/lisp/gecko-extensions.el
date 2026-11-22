@@ -224,6 +224,48 @@ popup, show it."
                (when (stringp popup)
                  (gecko--show-extension-popup popup)))))
 
+;; The pages extensions have of their own: the one where an extension is
+;; set up, and those it opens as other browsers' tabs.
+
+(defun gecko-extension-options (extension)
+  "Show the page where EXTENSION is set up."
+  (interactive (list (gecko--read-extension "Options of: ")))
+  (let ((url (gecko--extension "optionsPageURL" extension)))
+    (unless (stringp url)
+      (user-error "%s has no options" (gecko--extension "name" extension)))
+    (gecko--show url 'foreground)))
+
+;; An extension asks for that page itself too.
+(gecko--on "GeckoView:WebExtension:OpenOptionsPage"
+           (lambda (_event data message)
+             (let ((id (gethash "extensionId" data)))
+               (gecko--list-extensions
+                (lambda ()
+                  (gecko-extension-options
+                   (seq-find (lambda (extension)
+                               (equal (gethash "webExtensionId" extension) id))
+                             gecko--extensions))
+                  (gecko--reply message :null))))))
+;; Gecko loads the address once the session is open.
+(gecko--on "GeckoView:WebExtension:NewTab"
+           (lambda (_event data message)
+             (let ((properties (gethash "createProperties" data)))
+               (gecko--new-page (if (eq (gethash "active" properties) :false)
+                                    'background
+                                  'foreground)
+                                (gethash "newSessionId" data) nil nil
+                                (gethash "url" properties)))
+             (gecko--reply message t)))
+(gecko--on "GeckoView:WebExtension:UpdateTab"
+           (lambda (_event data message)
+             (when (eq (gethash "active" (gethash "updateProperties" data)) t)
+               (gecko--front (current-buffer)))
+             (gecko--reply message :null)))
+(gecko--on "GeckoView:WebExtension:CloseTab"
+           (lambda (_event _data message)
+             (gecko--reply message :null)
+             (kill-buffer)))
+
 (defun gecko--amo-page (url)
   "Return the name addons.mozilla.org gives the extension of the page URL."
   (and url

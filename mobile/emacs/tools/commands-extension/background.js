@@ -13,7 +13,20 @@ function mark(name, tab) {
   });
 }
 
-browser.commands.onCommand.addListener(mark);
+// The tab the command opened, until it closes it.
+let opened;
+browser.commands.onCommand.addListener(async (name, tab) => {
+  if (name == "options") {
+    await browser.runtime.openOptionsPage();
+  } else if (name != "tab") {
+    await mark(name, tab);
+  } else if (opened) {
+    await browser.tabs.remove(opened.id);
+    opened = null;
+  } else {
+    opened = await browser.tabs.create({ url: "popup.html" });
+  }
+});
 // The popup of the button says when it shows.
 browser.runtime.onMessage.addListener(async name => {
   const [tab] = await browser.tabs.query({ active: true });
