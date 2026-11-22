@@ -24,6 +24,11 @@
        (get-buffer-window gecko--extension-popup)
        (buffer-name gecko--extension-popup)))
 
+(defun commands-test--named (name)
+  "Return how many pages are named NAME."
+  (seq-count (lambda (page) (equal (buffer-name page) name))
+             (hash-table-values gecko--pages)))
+
 (defun commands-test--install ()
   "Install the extension, which nobody signed, and agree to it."
   (let ((file (gecko-test-file "commands.xpi"))
@@ -31,7 +36,7 @@
                                    "commands-extension/")))
     (delete-file file)
     (call-process "zip" nil nil nil file "manifest.json" "background.js"
-                  "popup.html" "popup.js")
+                  "popup.html" "popup.js" "options.html")
     (gecko--request
      "GeckoView:Preferences:SetPref"
      '((prefs . [((pref . "xpinstall.signatures.required") (type . 128)
@@ -64,6 +69,8 @@
                                      (gethash "commands" answer)))))
      ((commands-test--listed
        . (("commands-test@emacs" "mark" "Mark the page" "Alt+Shift+M")
+          ("commands-test@emacs" "options" "Show the options" "")
+          ("commands-test@emacs" "tab" "Open a tab, or close it" "")
           ("commands-test@emacs" "_execute_browser_action" :null
            "Alt+Shift+B")))))
     ;; From Emacs, on the page that has the keyboard.
@@ -102,7 +109,25 @@
                   (list ?\\ (event-convert-list '(meta ?B)))))
      (((buffer-live-p commands-test--listed) . nil)
       ((commands-test--popup) . "*gecko: Popup*")
-      ((gecko-test-page "popup") . 2)))))
+      ((gecko-test-page "popup") . 2)))
+    ;; The page where the extension is set up, asked for from Emacs and by
+    ;; the extension itself, which finds it shown already.
+    ((gecko-extension-options
+      (seq-find (lambda (extension)
+                  (equal (gethash "webExtensionId" extension)
+                         "commands-test@emacs"))
+                gecko--extensions))
+     (((buffer-name (window-buffer)) . "*gecko: Options*")))
+    ((progn (pop-to-buffer-same-window (gecko-test-buffer))
+            (gecko-extension-command "commands-test@emacs" "options"))
+     (((buffer-name (window-buffer)) . "*gecko: Options*")
+      ((commands-test--named "*gecko: Options*") . 1)))
+    ;; A tab an extension opens is a page, and one it closes is gone.
+    ((progn (kill-buffer gecko--extension-popup)
+            (gecko-extension-command "commands-test@emacs" "tab"))
+     (((buffer-name (window-buffer)) . "*gecko: Popup*")))
+    ((gecko-extension-command "commands-test@emacs" "tab")
+     (((commands-test--named "*gecko: Popup*") . 0)))))
 
 (gecko-test-run commands-test-steps)
 
