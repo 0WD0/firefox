@@ -39,11 +39,22 @@ EXTRA_JS_MODULES += [
     "EmacsAccount.sys.mjs",
     "EmacsCommand.sys.mjs",
     "EmacsHostChannel.sys.mjs",
+    "EmacsIcons.sys.mjs",
     "EmacsLink.sys.mjs",
     "EmacsLoginPrompter.sys.mjs",
     "EmacsPictureInPicture.sys.mjs",
     "EmacsPlaces.sys.mjs",
     "EmacsWebAuthn.sys.mjs",
+]
+
+# The desktop's part in the content process for the icons of pages, whose
+# parent is EmacsIcons.sys.mjs.
+EXTRA_JS_MODULES += [
+    "/browser/modules/FaviconLoader.sys.mjs",
+]
+
+FINAL_TARGET_FILES.actors += [
+    "/browser/actors/LinkHandlerChild.sys.mjs",
 ]
 
 FINAL_LIBRARY = "xul"
