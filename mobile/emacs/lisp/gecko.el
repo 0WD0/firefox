@@ -95,6 +95,8 @@
 (declare-function appkit-bindings-enable-evil "appkit-bindings" (keymap-symbol))
 (declare-function gecko--enter-field "gecko-field" ())
 (declare-function gecko--leave-field-frame "gecko-field" ())
+(declare-function gecko--slept "gecko-sleep" (page))
+(declare-function gecko--wake "gecko-sleep" ())
 
 (defgroup gecko nil
   "Gecko's pages in Emacs windows."
@@ -108,10 +110,12 @@
   "How many bookmarks and pages of the history completion offers."
   :type 'natnum)
 
-(defcustom gecko-place-marks '((page . "▪") (bookmark . "★") (history . "↺"))
+(defcustom gecko-place-marks
+  '((page . "▪") (asleep . "z") (bookmark . "★") (history . "↺"))
   "The marks of what completion offers for an address, by what each is.
-That is `page' for an open page, `bookmark' or `history'; a mark is a
-string of a character or two, such as an icon of the font."
+That is `page' for an open page, `asleep' for one that sleeps, `bookmark'
+or `history'; a mark is a string of a character or two, such as an icon
+of the font."
   :type '(alist :key-type symbol :value-type string))
 
 (defcustom gecko-profile-directory (locate-user-emacs-file "gecko/")
@@ -205,8 +209,9 @@ view last had there."
       (setq selected gecko--asking-page))
     (dolist (page (hash-table-values gecko--pages))
       (with-current-buffer page
-        (when gecko--view
-          (gecko--place-page (eq page selected)))))))
+        (cond (gecko--view (gecko--place-page (eq page selected)))
+              ;; A page that sleeps wakes when a window shows it.
+              ((and gecko--asleep (gecko--window)) (gecko--wake)))))))
 
 (defun gecko--place-page (focused)
   "Fit the page to its window, and give it the keyboard if FOCUSED."
@@ -507,6 +512,8 @@ It keeps it until a key bound to `gecko-leave-direct' in
 
 ;;;; Browsing
 
+(defvar-local gecko--asleep nil
+  "Non-nil while the page sleeps: it has no session; see gecko-sleep.el.")
 (defvar-local gecko--url nil "The address of the page the session shows.")
 (defvar-local gecko--title nil "The title of the page the session shows.")
 (defvar-local gecko--search nil
@@ -776,7 +783,8 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
 
 (defvar gecko--places nil
   "What was last offered: a hash table from address to (KIND TITLE VISITED).
-KIND is `typed', `page', `bookmark' or `history'.")
+KIND is `typed', `page', `asleep' for a page that sleeps, `bookmark' or
+`history'.")
 
 (defun gecko--fetch (event data)
   "Return Gecko's answer to EVENT with DATA.  Gecko starts for it if need be."
@@ -852,7 +860,11 @@ from is not among them."
              for title = (buffer-local-value 'gecko--title buffer)
              when (and url (not (eq buffer from))
                        (gecko--matches-p words url (or title "")))
-             collect (list url 'page title nil))))
+             collect (list url
+                           (if (buffer-local-value 'gecko--asleep buffer)
+                               'asleep
+                             'page)
+                           title nil))))
 
 (defun gecko--complete-url (text)
   "Return the addresses TEXT may mean, and note in `gecko--places' what they are."
@@ -1287,6 +1299,7 @@ for; elsewhere it goes in front.")
                gecko--active 'unknown
                gecko--focused 'unknown))
        (gecko--place))
+      ("slept" (gecko--slept page))
       ("clipboard"
        ;; An image is no text to yank; it only goes to the clipboard.
        (if-let* ((png (gethash "png" message)))
@@ -1444,7 +1457,7 @@ page."
 (defun gecko--close ()
   "Close the page's session; Gecko stops with the last page."
   (remhash gecko--id gecko--pages)
-  (when (process-live-p gecko--connection)
+  (when (and (process-live-p gecko--connection) (not gecko--asleep))
     (gecko--send `((t . "close") (id . ,gecko--id))))
   (when (hash-table-empty-p gecko--pages)
     (gecko--quit)))
@@ -1490,7 +1503,7 @@ Gecko keeps its browser profile in PROFILE, by default a throwaway one."
 (defun gecko--exited (process _event)
   "Close the pages of the Gecko PROCESS, which ended."
   (unless (process-live-p process)
-    (message "Gecko exited: %s" (string-trim (process-status process)))
+    (message "Gecko exited: %s" (process-status process))
     (mapc #'kill-buffer (hash-table-values gecko--pages))
     (gecko--quit)))
 
@@ -1532,5 +1545,6 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-webauthn)
 (require 'gecko-extensions)
 (require 'gecko-video)
+(require 'gecko-sleep)
 
 ;;; gecko.el ends here

@@ -13,12 +13,19 @@
  *   {t:"opened", id, view}                          the session's window exists
  *   {t:"clipboard", text?, png?}                    a page copied TEXT, or
  *                                                   an image, PNG in base 64
+ *   {t:"slept", id}                                 the session's window
+ *                                                   is gone, as "sleep" asked
  * Host to Gecko:
  *   {t:"event", d:DISPATCHER, e:EVENT, data, cb?}
  *   {t:"reply", cb, ok, data}
  *   {t:"open", id, width, height, initData, private?}
  *   {t:"resize", id, width, height}
  *   {t:"close", id}
+ *   {t:"sleep", id, quiet?}                         "close", after the
+ *                                                   session said how it is
+ *                                                   with GeckoView:StateUpdated;
+ *                                                   not if QUIET and the page
+ *                                                   is heard
  *   {t:"clipboard", text?, image?, type?, files?}   what pages read as copied:
  *                                                   TEXT, an IMAGE of the MIME
  *                                                   TYPE in base 64, or FILES
@@ -442,6 +449,28 @@ export class EmacsHostChannel {
               this.#send({ t: "reply", cb: message.cb, ok: false, data: `${error}` })
           );
         }
+        break;
+      }
+      case "sleep": {
+        const name = `view:${message.id}`;
+        const window = this.#windows.get(name);
+        const { browser } = window;
+        if (message.quiet && browser.browsingContext.mediaController.isAudible) {
+          break;
+        }
+        browser.frameLoader.requestTabStateFlush().finally(() => {
+          // The host knows that the window closes.
+          this.#injecting = true;
+          try {
+            Services.geckoviewBridge.forceClose(window);
+          } finally {
+            this.#injecting = false;
+          }
+          this.#windows.delete(name);
+          this.#views.delete(name);
+          this.#held.delete(name);
+          this.#send({ t: "slept", id: message.id });
+        });
         break;
       }
       case "close": {
