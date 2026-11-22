@@ -24,7 +24,8 @@ CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.
 
 # What a test needs other than its page NAME-test.html from a file: "page",
 # another page; "http", the page from a server, as Gecko keeps some things
-# from files; "weston", the compositor with the touchscreen.
+# from files; "weston", the compositor with the touchscreen; "sound", the
+# user's sound server, which the compositor's own runtime directory hides.
 TESTS = {
     "code": {},
     "commands": {"http": True},
@@ -36,6 +37,7 @@ TESTS = {
     "picture": {},
     "prompt": {},
     "screen": {},
+    "sleep": {"sound": True},
     "touch": {"page": "input-test.html", "weston": True},
 }
 
@@ -81,7 +83,10 @@ for name in names:
         [sys.executable, os.path.join(HERE, "frames/check.py"), out, "emacs",
          shutil.which("emacs", path=env["PATH"]), url, str(arguments.seconds),
          f'(load "{HERE}/{name}-test.el")'],
-        env=dict(env, **({"CHECK_COMPOSITOR": "weston"} if test.get("weston") else {})),
+        env=dict(env,
+                 **({"CHECK_COMPOSITOR": "weston"} if test.get("weston") else {}),
+                 **({"GECKO_PULSE_SERVER": f"unix:{os.environ['XDG_RUNTIME_DIR']}/pulse/native"}
+                    if test.get("sound") else {})),
         capture_output=True, text=True)
     try:
         results = open(os.path.join(out, "results")).read().splitlines()
