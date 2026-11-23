@@ -36,12 +36,15 @@
 (defun download-test--size (name)
   (file-attribute-size (file-attributes (gecko-test-file (concat "downloads/" name)))))
 
-(defun download-test--answer (&rest events)
-  "Give the minibuffer EVENTS once it asks."
-  (letrec ((answer (lambda ()
-                     (remove-hook 'minibuffer-setup-hook answer)
-                     (apply #'gecko-test-feed events))))
-    (add-hook 'minibuffer-setup-hook answer)))
+(defun download-test--take (&rest events)
+  "Take the name the minibuffer offers, once it asks, and then give EVENTS.
+Whatever completion shows: RET in some takes a file like it instead."
+  (letrec ((take (lambda ()
+                   (remove-hook 'minibuffer-setup-hook take)
+                   (run-at-time 0 nil (lambda ()
+                                        (apply #'gecko-test-feed events)
+                                        (exit-minibuffer))))))
+    (add-hook 'minibuffer-setup-hook take)))
 
 (gecko-test-run
  '(;; A file the server would have saved is, under its name, and the page
@@ -98,12 +101,12 @@
    ;; Asked where each goes, the user takes the name offered, and may
    ;; write over the file of that name.
    ((progn (setq gecko-download-ask t)
-           (download-test--answer 'return)
+           (download-test--take)
            (gecko-open (concat download-test--site "history-test.png?attach")))
     (((download-test--is "history-test.png") . ("done" t)))
     :within 20)
    ((progn (gecko-download-remove (download-test--get "history-test.png"))
-           (download-test--answer 'return ?y)
+           (download-test--take ?y)
            (gecko-open (concat download-test--site "history-test.png?attach")))
     (((download-test--is "history-test.png") . ("done" t))
      ((directory-files gecko-download-directory nil "history")

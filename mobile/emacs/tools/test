@@ -11,9 +11,8 @@ Without names it runs them all.  Each runs in a compositor of its own, as
 frames/check.py has it, and leaves its files in DIRECTORY/NAME, by default
 under $XDG_CACHE_HOME/gecko-emacs/test: see gecko-test.el for what they
 are.  The Gecko is the one mobile/emacs/tools/mach built if there is one,
-else gecko-emacs on PATH; the Emacs is emacs on PATH, and finds Evil,
-Embark and video.el in the monorepo unless HOST_LOAD_PATH names their
-directories.
+else gecko-emacs on PATH; the Emacs is wdoom, on a snapshot of the
+monorepo as it is, which wdoom-prepare makes first, with state of its own.
 """
 
 import argparse, http.server, os, shutil, subprocess, sys, threading, time
@@ -59,11 +58,9 @@ env = dict(os.environ)
 built = os.path.join(CACHE, "src/obj-emacs/dist/bin")
 if os.path.exists(os.path.join(built, "gecko-emacs")):
     env["PATH"] = built + os.pathsep + env["PATH"]
-env.setdefault("HOST_LOAD_PATH", os.pathsep.join(
-    os.path.join(ROOT, directory)
-    for directory in ("emacs-packages/evil", "emacs-packages/goto-chg", "emacs-packages/compat",
-                      "emacs-packages/embark", "appkit-apps/video.el")))
-env["HOST_LOAD_PATH"] += os.pathsep + HERE
+env["HOST_LOAD_PATH"] = HERE
+WDOOM = os.path.join(ROOT, "wdoom/bin/wdoom")
+subprocess.run([WDOOM + "-prepare"], check=True, capture_output=True)
 
 server = None
 if any(TESTS[name].get("http") for name in names):
@@ -117,11 +114,13 @@ for name in names:
            else f"file://{HERE}/{page}")
     run = subprocess.run(
         [sys.executable, os.path.join(HERE, "frames/check.py"), out, "emacs",
-         shutil.which("emacs", path=env["PATH"]), url, str(arguments.seconds),
+         WDOOM, url, str(arguments.seconds),
          f'(load "{HERE}/{name}-test.el")'],
         # What the Emacs and its Gecko keep while they run, the browser
-        # profile among it, goes with the next run of the test.
+        # profile and wdoom's state among it, goes with the next run of the
+        # test.
         env=dict(env, TMPDIR=os.path.join(out, "tmp"),
+                 WDOOM_STATE_DIR=os.path.join(out, "tmp", "state"),
                  **({"CHECK_COMPOSITOR": "weston"} if test.get("weston") else {}),
                  **({"GECKO_PULSE_SERVER": f"unix:{os.environ['XDG_RUNTIME_DIR']}/pulse/native"}
                     if test.get("sound") else {})),
