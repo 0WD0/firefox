@@ -11,6 +11,11 @@
  *   Emacs:Places:Icons {urls, size} -> [{type, data} or null]
  *       The icon of the page at each of URLS that is nearest SIZE pixels
  *       wide: its MIME TYPE and its DATA in base 64.
+ *
+ * and the runtime sends the host
+ *
+ *   Emacs:Places:IconsChanged {urls}
+ *       The pages at URLS have other icons than they had.
  */
 
 import {
@@ -22,6 +27,7 @@ import {
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
+  DeferredTask: "resource://gre/modules/DeferredTask.sys.mjs",
   EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
   PlacesUtils: "resource://gre/modules/PlacesUtils.sys.mjs",
 });
@@ -116,6 +122,22 @@ export class EmacsIcons {
     lazy.EventDispatcher.instance.registerListener(this, [
       "Emacs:Places:Icons",
     ]);
+    // As EmacsPlaces waits to tell of changes.
+    const changed = new Set();
+    const tell = new lazy.DeferredTask(
+      () => {
+        lazy.EventDispatcher.instance.sendRequest("Emacs:Places:IconsChanged", {
+          urls: [...changed],
+        });
+        changed.clear();
+      },
+      500,
+      5000
+    );
+    PlacesObservers.addListener(["favicon-changed"], events => {
+      events.forEach(({ url }) => changed.add(url));
+      tell.arm();
+    });
     ChromeUtils.registerWindowActor("LinkHandler", {
       parent: { esModuleURI: "resource://gre/modules/EmacsIcons.sys.mjs" },
       child: {

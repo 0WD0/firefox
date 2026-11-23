@@ -7,7 +7,8 @@
 ;;; Commentary:
 
 ;; A test for gecko-test.el: `tools/test visits'.  The page comes from a
-;; server, as the history keeps no pages from files apart.
+;; server, as the history keeps no pages from files apart, and asked for
+;; with ?late it names an icon that comes late.
 
 ;;; Code:
 
@@ -36,11 +37,11 @@ dates DATE, and what is between the columns one space."
   (search-forward text)
   (beginning-of-line))
 
-(defun visits-test--icon ()
-  "Return the kind of icon the line of history-test.html shows with."
+(defun visits-test--icon (text)
+  "Return the kind of icon the line of the list that has TEXT shows with."
   (with-current-buffer "*gecko history*"
     (save-excursion
-      (visits-test--goto "history-test.html ")
+      (visits-test--goto text)
       (car-safe (get-text-property (point) 'display)))))
 
 (defconst visits-test--page
@@ -53,7 +54,7 @@ dates DATE, and what is between the columns one space."
    ((gecko-history)
     (((buffer-name) . "*gecko history*")
      ((visits-test--lines) . ("▾ Today 1" ,visits-test--page))
-     ((visits-test--icon) . image)))
+     ((visits-test--icon "history-test.html ") . image)))
    ;; The list follows the history, the latest visit first.
    ((gecko-browse-background (concat (gecko-test-local 'gecko--url) "?more"))
     (((visits-test--lines)
@@ -94,6 +95,13 @@ dates DATE, and what is between the columns one space."
            (gecko-test-feed-string (kbd "M-x")))
     (((minibufferp (window-buffer)) . t)))
    ((gecko-test-feed-string (kbd "gecko-history-forget RET yes RET"))
-    (((visits-test--lines) . ("The history is empty"))))))
+    (((visits-test--lines) . ("The history is empty"))))
+   ;; A page listed before it has its icon gets it when it comes.
+   ((gecko-browse-background (concat (gecko-test-local 'gecko--url) "?late"))
+    (((visits-test--lines)
+      . ("▾ Today 1"
+         "Quokka almanac http://localhost/history-test.html?late HH:MM"))
+     ((visits-test--icon "?late ") . space)))
+   ((ignore) (((visits-test--icon "?late ") . image)))))
 
 ;;; visits-test.el ends here

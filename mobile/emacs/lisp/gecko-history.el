@@ -148,6 +148,12 @@ listed, and `again' for the ones listed as they are now."
          (if (and shown (plist-get model :stale) (not loading))
              (gecko-history--ask next 'again)
            (appkit-next :model next :render appkit-render-none))))
+      ;; The lines of these pages show icons they no longer have.
+      (`(icons-changed ,urls)
+       (appkit-next :model model
+                    :render (appkit-projection-change-create
+                             :keys (mapcar (lambda (url) (list 'icon url))
+                                           urls))))
       ;; What Gecko forgets it tells of as a change of the history.
       (`(forget ,event ,data)
        (appkit-next
@@ -184,9 +190,12 @@ table from their keys to their conses in ENTRIES.")
 
 (defvar-local gecko-history--folds 0 "How often a day was folded or unfolded.")
 
+(defvar-local gecko-history--icon-changes 0
+  "How often Gecko told of other icons, which makes those asked for others.")
+
 (defun gecko-history--icon-demand (url size)
   "Return the demand for the icon of the page at URL, SIZE pixels high."
-  (let ((key (list 'gecko-icon url size)))
+  (let ((key (list 'gecko-icon url size gecko-history--icon-changes)))
     (appkit-resource-demand-create
      :key key :input (cons url size) :loader #'gecko-history--load-icon
      :acquisition-identity key :sharing-policy 'app-private
@@ -313,7 +322,14 @@ table from their keys to their conses in ENTRIES.")
        :time-slot-width (string-width when)))
     t))
 
-(defun gecko-history--render (surface _app model _request)
+(defun gecko-history--set-icon (cell icon)
+  "Have the line that is the car of CELL, a visit's, show ICON."
+  (let* ((entry (copy-appkit-directory-entry (car cell)))
+         (visit (copy-sequence (appkit-directory-entry-payload entry))))
+    (setf (appkit-directory-entry-payload entry) (plist-put visit :icon icon))
+    (setcar cell entry)))
+
+(defun gecko-history--render (surface _app model request)
   (let* ((directory (appkit-directory-surface))
          (size (appkit-geometry-default-line-pixel-height))
          (from (list (plist-get model :visits) (plist-get model :text)
@@ -323,7 +339,12 @@ table from their keys to their conses in ENTRIES.")
                      size gecko-history--folds (format-time-string "%F")))
          (fresh (not (and (eq (car from) (car (car gecko-history--drawn)))
                           (equal (cdr from) (cdr (car gecko-history--drawn))))))
+         (urls (cl-loop for key in (appkit-projection-change-keys request)
+                        when (eq (car-safe key) 'icon) collect (cadr key)))
          changed demands)
+    (when urls
+      (cl-incf gecko-history--icon-changes)
+      (dolist (url urls) (remhash url gecko-history--icons)))
     (when fresh
       ;; Icons of another size are other icons.
       (unless (eql size (nth 6 (car gecko-history--drawn)))
@@ -334,6 +355,13 @@ table from their keys to their conses in ENTRIES.")
                  do (puthash (appkit-directory-entry-key (car cell)) cell cells))
         (setq gecko-history--drawn (list from entries cells))))
     (pcase-let ((`(,_ ,entries ,cells) gecko-history--drawn))
+      ;; The lines of the pages with other icons ask for them again.
+      (when (and urls (not fresh))
+        (cl-loop for cell on entries
+                 for visit = (appkit-directory-entry-payload (car cell))
+                 when (and (plist-get visit :icon)
+                           (member (plist-get visit :url) urls))
+                 do (gecko-history--set-icon cell nil) (setq changed t)))
       ;; The lines that show without their icons get those that came and
       ;; want the others; the App keeps an icon only while a line wants it.
       (dolist (key (appkit-scroll-visible-property-values
@@ -352,11 +380,8 @@ table from their keys to their conses in ENTRIES.")
                                          gecko-history--icons)))))
             (if (not icon)
                 (push (list key demand) demands)
-              (let ((entry (copy-appkit-directory-entry (car cell))))
-                (setf (appkit-directory-entry-payload entry)
-                      (plist-put (copy-sequence visit) :icon icon))
-                (setcar cell entry)
-                (setq changed t))))))
+              (gecko-history--set-icon cell icon)
+              (setq changed t)))))
       (when (or fresh changed)
         (appkit-with-content-update surface
           (appkit-directory-reconcile directory entries))))
@@ -371,7 +396,10 @@ table from their keys to their conses in ENTRIES.")
    :subscriptions
    (lambda (_model)
      (list (appkit-subscription-create
-            :topic 'places :notify (lambda (_count) 'places-changed))))
+            :topic 'places :notify (lambda (_count) 'places-changed))
+           (appkit-subscription-create
+            :topic 'icons
+            :notify (lambda (urls) (list 'icons-changed urls)))))
    :renderer-factory
    (lambda (_surface)
      (appkit-generated-renderer-create
