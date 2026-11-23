@@ -31,6 +31,9 @@
  *                                                   TYPE in base 64, or FILES
  *   {t:"page", id, op, cb?, ...}                    an operation in the page,
  *                                                   see EmacsCommand.sys.mjs
+ *   {t:"zoom", id, zoom, text?}                     makes everything in the
+ *                                                   page ZOOM times as large,
+ *                                                   with TEXT only its text
  *
  * The keyboard, the pointer and the input method do not come this way but
  * over the frame channel.
@@ -411,6 +414,15 @@ export class EmacsHostChannel {
           id: message.id,
           view: Services.geckoviewBridge.viewOf(window),
         });
+        // The wheel with Control, which Gecko leaves to the browser to zoom.
+        for (const [type, larger] of [
+          ["DoZoomEnlarge", true],
+          ["DoZoomReduce", false],
+        ]) {
+          window.addEventListener(type, () =>
+            this.#send({ t: "event", d: name, e: "Emacs:Zoom", data: { larger } })
+          );
+        }
         window.addEventListener(
           "load",
           () => {
@@ -435,6 +447,15 @@ export class EmacsHostChannel {
         // one: a page elsewhere may not, for one, go fullscreen.
         this.#windows.get(`view:${message.id}`).focus();
         break;
+      case "zoom": {
+        // As the desktop's ZoomManager has it, the other kind is undone.
+        const { browsingContext } = this.#windows.get(
+          `view:${message.id}`
+        ).browser;
+        browsingContext.fullZoom = message.text ? 1 : message.zoom;
+        browsingContext.textZoom = message.text ? message.zoom : 1;
+        break;
+      }
       case "page": {
         const { browser } = this.#windows.get(`view:${message.id}`);
         const actor =

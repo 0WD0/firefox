@@ -41,6 +41,7 @@ TESTS = {
     "prompt": {},
     "screen": {},
     "sleep": {"sound": True},
+    "zoom": {"http": True},
     "touch": {"page": "input-test.html", "weston": True},
 }
 
