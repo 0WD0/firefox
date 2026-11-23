@@ -190,7 +190,7 @@ table from their keys to their conses in ENTRIES.")
     (appkit-resource-demand-create
      :key key :input (cons url size) :loader #'gecko-history--load-icon
      :acquisition-identity key :sharing-policy 'app-private
-     :cache-policy 'retain)))
+     :cache-policy 'while-interested)))
 
 (defvar gecko-history--icons-asked nil
   "The icons to ask Gecko for next, each (URL SIZE SUCCESS FAILURE).")
@@ -334,21 +334,25 @@ table from their keys to their conses in ENTRIES.")
                  do (puthash (appkit-directory-entry-key (car cell)) cell cells))
         (setq gecko-history--drawn (list from entries cells))))
     (pcase-let ((`(,_ ,entries ,cells) gecko-history--drawn))
-      ;; The lines that show want their icons, and get those that came.
+      ;; The lines that show without their icons get those that came and
+      ;; want the others; the App keeps an icon only while a line wants it.
       (dolist (key (appkit-scroll-visible-property-values
                     appkit-directory-key-property))
         (when-let* ((cell (gethash key cells))
                     (visit (appkit-directory-entry-payload (car cell)))
-                    (url (plist-get visit :url)))
+                    (url (plist-get visit :url))
+                    ((not (plist-get visit :icon))))
           (let* ((demand (gecko-history--icon-demand url size))
                  (state (appkit-resource-state
-                         surface (appkit-resource-demand-key demand))))
-            (push (list key demand) demands)
-            (when (and state (eq (appkit-resource-state-status state) 'ready)
-                       (not (plist-get visit :icon)))
-              (let ((entry (copy-appkit-directory-entry (car cell)))
-                    (icon (appkit-resource-state-value state)))
-                (puthash url icon gecko-history--icons)
+                         surface (appkit-resource-demand-key demand)))
+                 (icon (or (gethash url gecko-history--icons)
+                           (and state
+                                (eq (appkit-resource-state-status state) 'ready)
+                                (puthash url (appkit-resource-state-value state)
+                                         gecko-history--icons)))))
+            (if (not icon)
+                (push (list key demand) demands)
+              (let ((entry (copy-appkit-directory-entry (car cell))))
                 (setf (appkit-directory-entry-payload entry)
                       (plist-put (copy-sequence visit) :icon icon))
                 (setcar cell entry)
