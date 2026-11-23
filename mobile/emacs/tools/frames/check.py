@@ -22,8 +22,10 @@ the pages said.
 
 GECKO_* environment variables reach Gecko with the prefix stripped.  Leaves
 niri.log, viewer.log and producer.log, or emacs.log, in OUTDIR.  The nested
-niri opens a window on the desktop while this runs; the keyboard focus goes
-back to the window that had it.
+niri shows in a headless weston, where nothing the user does at the desktop
+reaches it.  With CHECK_SHOW set it opens a window on the desktop instead,
+to be watched; the keyboard focus goes back to the window that had it, and
+the pointer over the window is the test's too.
 
 With CHECK_COMPOSITOR=weston, a nested weston in kiosk mode takes niri's
 place, with a touchscreen that build/touch.so drives from the FIFO in the
@@ -83,10 +85,20 @@ config = f"{out}/niri.kdl"
 open(config, "w").write(CONFIG)
 env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "NIRI_SOCKET")}
 procs = []
-focused = (host_niri("focused-window") or {}).get("id")
 weston = os.environ.get("CHECK_COMPOSITOR") == "weston"
-host_display = os.path.join(real_runtime, os.environ["WAYLAND_DISPLAY"])
+shown = os.environ.get("CHECK_SHOW")
+focused = (host_niri("focused-window") or {}).get("id") if shown else None
+host_display = os.path.join(real_runtime, os.environ.get("WAYLAND_DISPLAY", ""))
 try:
+    if not shown:
+        host_display = os.path.join(runtime, "host")
+        with open(f"{out}/host.log", "w") as log:
+            procs.append(subprocess.Popen(
+                ["weston", "--no-config", "--backend=headless", "--renderer=gl",
+                 "--shell=kiosk", "--socket=host", "--width=1600", "--height=1240",
+                 "--idle-time=0"],
+                env=dict(env, XDG_RUNTIME_DIR=runtime), stdout=log, stderr=log))
+        wait_for(lambda: os.path.exists(host_display), "host socket")
     if weston:
         touch = os.path.join(runtime, "touch")
         os.mkfifo(touch)

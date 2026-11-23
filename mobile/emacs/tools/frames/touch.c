@@ -3,7 +3,8 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
 /* A weston module that gives its seat a touchscreen driven from a FIFO, so
-   that tests can touch in a compositor of their own without a device:
+   that tests can touch in a compositor of their own without a device, which
+   gets a seat for it if it has none:
 
        WESTON_TOUCH_FIFO=FIFO weston --modules=build/touch.so ...
 
@@ -28,6 +29,8 @@
 
 /* libweston's own, declared only in its sources (libweston-internal.h,
    backend.h).  */
+void weston_seat_init(struct weston_seat *seat, struct weston_compositor *ec,
+                      const char *seat_name);
 int weston_seat_init_touch(struct weston_seat *seat);
 struct weston_touch_device *weston_touch_create_touch_device(
     struct weston_touch *touch, const char *syspath, void *backend_data,
@@ -88,11 +91,18 @@ WL_EXPORT int wet_module_init(struct weston_compositor *compositor,
   (void)argc, (void)argv;
   const char *path = getenv("WESTON_TOUCH_FIFO");
   struct weston_seat *seat;
-  if (!path || wl_list_empty(&compositor->seat_list)) {
-    weston_log("touch: needs WESTON_TOUCH_FIFO and a seat\n");
+  if (!path) {
+    weston_log("touch: needs WESTON_TOUCH_FIFO\n");
     return -1;
   }
-  seat = wl_container_of(compositor->seat_list.next, seat, link);
+  if (wl_list_empty(&compositor->seat_list)) {
+    /* Where the compositor shows has no devices.  */
+    if (!(seat = calloc(1, sizeof *seat)))
+      return -1;
+    weston_seat_init(seat, compositor, "touch");
+  } else {
+    seat = wl_container_of(compositor->seat_list.next, seat, link);
+  }
   /* Read and written, the FIFO never reads as closed.  */
   int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0 || weston_seat_init_touch(seat) < 0 ||
