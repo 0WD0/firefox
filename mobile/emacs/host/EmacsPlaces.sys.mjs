@@ -18,17 +18,34 @@
  *       that is bookmarked gets the title.
  *   Emacs:Places:Unbookmark {url}
  *       Removes the bookmarks of the page at URL.
- *   Emacs:Places:Forget {url}
- *       Removes the page at URL from the history.
+ *   Emacs:Places:History {before, after, limit} -> {visits, after}
+ *       The visits before BEFORE, by default all, the latest first, as the
+ *       desktop's history sidebar has them: of each page the last of each
+ *       day, {url, title, time, count}, COUNT being how often the page was
+ *       gone to in all.  They are those since AFTER, or without it those
+ *       of as many days back as it takes to have LIMIT visits, whole days;
+ *       AFTER in the answer is where they begin, 0 if the history does.
+ *       The times are in seconds since the epoch.
+ *   Emacs:Places:History {text, limit} -> {visits}
+ *       The pages whose address or title has TEXT in it, each with its
+ *       last visit, the latest first, at most LIMIT: the sidebar's search.
+ *   Emacs:Places:Forget {urls}
+ *       Removes the pages at URLS from the history.
+ *   Emacs:Places:ForgetVisits {begin, end}
+ *       Removes the visits from BEGIN to before END from the history.
  *   Emacs:Places:ForgetSite {url} -> site
  *       Forgets the site of the page at URL, as the desktop's Forget About
  *       This Site does: its history, cookies, cache, permissions and
- *       whatever else is kept of it.  SITE is what was forgotten. *   Emacs:Places:Zoom {url} -> zoom
+ *       whatever else is kept of it.  SITE is what was forgotten.
+ *   Emacs:Places:Zoom {url} -> zoom
  *       The zoom the site of the page at URL has, a factor, or null for
  *       none: what the desktop keeps of the zoom a page was given, with the
  *       site's other preferences.
  *   Emacs:Places:SetZoom {url, zoom}
  *       Has the site of the page at URL keep ZOOM, or with null none.
+ *
+ * and is told Emacs:Places:Changed {} soon after the history changed: a
+ * visit, a title, pages removed.
  */
 
 // The name the desktop gives the zoom a site keeps.
@@ -41,6 +58,7 @@ ChromeUtils.defineLazyGetter(lazy, "ContentPrefService2", () =>
   )
 );
 ChromeUtils.defineESModuleGetters(lazy, {
+  DeferredTask: "resource://gre/modules/DeferredTask.sys.mjs",
   EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
   ForgetAboutSite:
     "moz-src:///toolkit/components/forgetaboutsite/ForgetAboutSite.sys.mjs",
@@ -74,6 +92,35 @@ const SEARCH = `
   ORDER BY h.frecency DESC, h.id DESC
   LIMIT :limit`;
 
+// PlacesQuery's queries, of a span of days and of a search.
+const VISITS = `
+  SELECT MAX(v.visit_date) AS visited, h.visit_count, h.title, h.url
+  FROM moz_historyvisits v
+  JOIN moz_places h ON v.place_id = h.id AND h.hidden = 0
+  WHERE v.visit_date >= :after AND v.visit_date < :before
+  GROUP BY h.url, date(v.visit_date / 1000000, 'unixepoch', 'localtime')
+  ORDER BY visited DESC`;
+
+const FOUND = `
+  SELECT MAX(v.visit_date) AS visited, h.visit_count, h.title, h.url
+  FROM moz_historyvisits v
+  JOIN moz_places h ON v.place_id = h.id
+  WHERE AUTOCOMPLETE_MATCH(:text, h.url, h.title, NULL, 1, 1, 1, 1,
+                           :match, :behavior, NULL)
+    AND h.hidden = 0
+  GROUP BY h.url
+  ORDER BY visited DESC
+  LIMIT :limit`;
+
+// The visit LIMIT visits before one.
+const NTH = `
+  SELECT v.visit_date
+  FROM moz_historyvisits v
+  JOIN moz_places h ON v.place_id = h.id AND h.hidden = 0
+  WHERE v.visit_date < :before
+  ORDER BY v.visit_date DESC
+  LIMIT 1 OFFSET :limit`;
+
 export class EmacsPlaces {
   QueryInterface = ChromeUtils.generateQI([
     "nsIObserver",
@@ -83,13 +130,26 @@ export class EmacsPlaces {
   observe() {
     lazy.EventDispatcher.instance.registerListener(this, [
       "Emacs:Places:Search",
+      "Emacs:Places:History",
       "Emacs:Places:Bookmark",
       "Emacs:Places:Unbookmark",
       "Emacs:Places:Forget",
+      "Emacs:Places:ForgetVisits",
       "Emacs:Places:ForgetSite",
       "Emacs:Places:Zoom",
       "Emacs:Places:SetZoom",
     ]);
+    // As PlacesQuery waits to tell of changes.
+    const changed = new lazy.DeferredTask(
+      () =>
+        lazy.EventDispatcher.instance.sendRequest("Emacs:Places:Changed", {}),
+      500,
+      5000
+    );
+    PlacesObservers.addListener(
+      ["page-removed", "page-visited", "history-cleared", "page-title-changed"],
+      () => changed.arm()
+    );
   }
 
   onEvent(event, data, callback) {
@@ -104,6 +164,8 @@ export class EmacsPlaces {
     switch (event) {
       case "Emacs:Places:Search":
         return this.#search(data);
+      case "Emacs:Places:History":
+        return "text" in data ? this.#find(data) : this.#visits(data);
       case "Emacs:Places:Bookmark": {
         const kept = await this.#bookmarks(data.url);
         if (!kept.length) {
@@ -122,7 +184,12 @@ export class EmacsPlaces {
           (await this.#bookmarks(data.url)).map(guid => bookmarks.remove(guid))
         );
       case "Emacs:Places:Forget":
-        return history.remove(data.url);
+        return history.remove(data.urls);
+      case "Emacs:Places:ForgetVisits":
+        return history.removeVisitsByFilter({
+          beginDate: new Date(data.begin * 1000),
+          endDate: new Date(data.end * 1000 - 1),
+        });
       case "Emacs:Places:Zoom":
         return new Promise((resolve, reject) => {
           let zoom = null;
@@ -157,6 +224,45 @@ export class EmacsPlaces {
       guids.push(guid)
     );
     return guids;
+  }
+
+  #visit(row) {
+    return {
+      url: row.getResultByName("url"),
+      title: row.getResultByName("title"),
+      time: Math.floor(row.getResultByName("visited") / 1e6),
+      count: row.getResultByName("visit_count"),
+    };
+  }
+
+  async #visits({ before, after, limit }) {
+    const database = await lazy.PlacesUtils.promiseDBConnection();
+    before = before === undefined ? Number.MAX_SAFE_INTEGER : before * 1e6;
+    if (after === undefined) {
+      const [nth] = await database.executeCached(NTH, { before, limit });
+      after = 0;
+      if (nth) {
+        const date = new Date(nth.getResultByName("visit_date") / 1000);
+        date.setHours(0, 0, 0, 0);
+        after = date.getTime() / 1000;
+      }
+    }
+    const rows = await database.executeCached(VISITS, {
+      before,
+      after: after * 1e6,
+    });
+    return { visits: rows.map(row => this.#visit(row)), after };
+  }
+
+  async #find({ text, limit }) {
+    const database = await lazy.PlacesUtils.promiseDBConnection();
+    const rows = await database.executeCached(FOUND, {
+      text,
+      limit,
+      match: Ci.mozIPlacesAutoComplete.MATCH_ANYWHERE_UNMODIFIED,
+      behavior: Ci.mozIPlacesAutoComplete.BEHAVIOR_HISTORY,
+    });
+    return { visits: rows.map(row => this.#visit(row)) };
   }
 
   async #search({ text, limit }) {

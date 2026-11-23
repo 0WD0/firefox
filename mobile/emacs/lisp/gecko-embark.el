@@ -22,8 +22,9 @@
 ;; with its site, to be downloaded, and to have the title or a link of
 ;; Org's copied.
 ;;
-;; In the buffer of a page, the page is a target too, and in the list of
-;; downloads the download of the line, with `gecko-embark-download-map'.
+;; In the buffer of a page, the page is a target too, in the list of the
+;; history the address of the line, and in the list of downloads the
+;; download of the line, with `gecko-embark-download-map'.
 ;;
 ;; But for the action RET does, these maps bind no keys: the actions are
 ;; under events named for them, so that Embark lists them and its help
@@ -99,6 +100,11 @@ They act on the download of the line.")
     `(gecko-download ,(gecko--download-name download)
                      ,(pos-bol) . ,(pos-eol))))
 
+(defun gecko-embark-target-place ()
+  "Return the address of the line of a list of places as a target of Embark's."
+  (when-let* ((url (funcall gecko--url-function)))
+    `(gecko-url ,url ,(pos-bol) . ,(pos-eol))))
+
 (defun gecko-embark--refine (_type url)
   "Return what the address URL that completion offers is to Embark."
   (if-let* ((page (gecko--page-showing url)))
@@ -122,6 +128,7 @@ They act on the download of the line.")
       'gecko-embark-download-map)
 (add-hook 'embark-target-finders #'gecko-embark-target-page)
 (add-hook 'embark-target-finders #'gecko-embark-target-download)
+(add-hook 'embark-target-finders #'gecko-embark-target-place)
 
 ;; What is offered changes with these, where the minibuffer stays.
 (dolist (action '(gecko-sleep gecko-bookmark gecko-page-bookmark

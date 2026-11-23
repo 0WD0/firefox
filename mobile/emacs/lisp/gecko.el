@@ -72,7 +72,12 @@
 ;; - gecko-account.el: the Mozilla account and sync;
 ;; - gecko-webauthn.el: security keys;
 ;; - gecko-extensions.el: extensions;
-;; - gecko-video.el: a page's video in a page of its own.
+;; - gecko-video.el: a page's video in a page of its own;
+;; - gecko-sleep.el: pages that sleep;
+;; - gecko-downloads.el: downloads;
+;; - gecko-zoom.el: the zoom of pages;
+;; - gecko-history.el: the list of the history, with Appkit, for which
+;;   gecko-app.el has Gecko as an App of Appkit's.
 ;;
 ;; `gecko-follow-hint', `gecko-follow-hint-in-new-page',
 ;; `gecko-follow-hint-in-background', `gecko-back',
@@ -785,14 +790,19 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
 KIND is `typed', `page', `asleep' for a page that sleeps, `bookmark' or
 `history'.")
 
-(defun gecko--fetch (event data)
-  "Return Gecko's answer to EVENT with DATA.  Gecko starts for it if need be."
+(defun gecko--connect ()
+  "Start Gecko if need be, and wait until it takes messages."
   (unless gecko--processes
     (gecko--start gecko-program gecko-profile-directory))
+  (with-timeout (10 (error "Gecko did not come"))
+    (while (not (process-live-p gecko--connection))
+      (accept-process-output nil 0.05))))
+
+(defun gecko--fetch (event data)
+  "Return Gecko's answer to EVENT with DATA.  Gecko starts for it if need be."
+  (gecko--connect)
   (let (answer)
     (with-timeout (10 (error "Gecko did not answer %s" event))
-      (while (not (process-live-p gecko--connection))
-        (accept-process-output nil 0.05))
       (gecko--request event data
                       (lambda (data ok) (setq answer (list ok data))))
       (while (not answer)
@@ -817,21 +827,22 @@ Each is (URL KIND TITLE VISITED)."
 `none' is for a page without one.  They are asked for anew each time an
 address is read, as pages get their icons after they load.")
 
+(defun gecko--icon-image (icon size)
+  "Return the image of ICON, of what Emacs:Places:Icons answers, SIZE high.
+For a page without an icon, return `none'."
+  (if (eq icon :null)
+      'none
+    (create-image (base64-decode-string (gethash "data" icon))
+                  (if (string-search "svg" (gethash "type" icon)) 'svg 'png)
+                  t :width size :height size :ascent 'center)))
+
 (defun gecko--load-icons (urls)
   "Have `gecko--icons' say of the pages at URLS what icons Gecko has for them."
   (when-let* ((urls (seq-remove (lambda (url) (gethash url gecko--icons)) urls))
               (size (frame-char-height)))
     (cl-mapc
      (lambda (url icon)
-       (puthash url
-                (if (eq icon :null)
-                    'none
-                  (create-image (base64-decode-string (gethash "data" icon))
-                                (if (string-search "svg" (gethash "type" icon))
-                                    'svg
-                                  'png)
-                                t :width size :height size :ascent 'center))
-                gecko--icons))
+       (puthash url (gecko--icon-image icon size) gecko--icons))
      urls
      (gecko--fetch "Emacs:Places:Icons"
                  `((urls . ,(vconcat urls)) (size . ,size))))))
@@ -967,10 +978,17 @@ Majutsu's log do: what is offered stays whole."
                          "The places Gecko and its pages have for what is typed."))
 (add-to-list 'completion-category-defaults '(gecko-url (styles gecko-url)))
 
+(defvar-local gecko--url-function #'ignore
+  "A function that returns the address the buffer's line is of, or nil.
+The commands that read an address take it.")
+
 (defun gecko--read-url (prompt &optional default)
-  "Read a URL with PROMPT, completing to the places it may mean."
-  (clrhash gecko--icons)
-  (completing-read prompt #'gecko--url-table nil nil nil nil default))
+  "Read a URL with PROMPT, completing to the places it may mean.
+In a list of places, return that of the line instead."
+  (or (funcall gecko--url-function)
+      (progn
+        (clrhash gecko--icons)
+        (completing-read prompt #'gecko--url-table nil nil nil nil default))))
 
 (defun gecko-open (url)
   "Show URL in this page, or switch to another page that shows it."
@@ -1042,7 +1060,7 @@ WHERE is what `gecko--display-action' takes."
 (defun gecko-forget (url)
   "Remove URL from Gecko's history."
   (interactive (list (gecko--read-url "Forget: ")))
-  (gecko--fetch "Emacs:Places:Forget" `((url . ,url)))
+  (gecko--fetch "Emacs:Places:Forget" `((urls . [,url])))
   (message "Forgot %s" url))
 
 (defun gecko-forget-site (url)
@@ -1646,5 +1664,8 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-zoom)
 (with-eval-after-load 'embark
   (require 'gecko-embark))
+;; The lists that are Appkit's.
+(when (require 'appkit-directory nil t)
+  (require 'gecko-history))
 
 ;;; gecko.el ends here
