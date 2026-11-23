@@ -148,6 +148,8 @@ key by key."
           (replace-region-contents (1+ start) (1+ end) text))
         (gecko--field-select anchor focus))))))
 
+(declare-function gecko--zoom-factor "gecko-zoom" (page))
+
 (defvar gecko--box nil
   "Where the field is and its colors, as
 (GENERATION X Y WIDTH HEIGHT COLOR BACKGROUND CARET).")
@@ -212,6 +214,15 @@ key by key."
             (set-face-attribute 'default gecko--field-frame
                                 :foreground color :background background)
             (set-frame-parameter gecko--field-frame 'cursor-color caret)))
+        ;; Its text is as much larger than that of the frame of the page
+        ;; as the page is.  Emacs makes the height asked for that of the
+        ;; font it finds, so the frame keeps what it was asked for.
+        (let ((height (round (* (face-attribute 'default :height parent)
+                                (gecko--zoom-factor page)))))
+          (unless (eql (frame-parameter gecko--field-frame 'gecko-height)
+                       height)
+            (set-frame-parameter gecko--field-frame 'gecko-height height)
+            (set-face-attribute 'default gecko--field-frame :height height)))
         (set-frame-size gecko--field-frame width height t)
         (unless (eql (frame-parameter gecko--field-frame 'gecko-field)
                      generation)

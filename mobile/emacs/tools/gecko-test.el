@@ -67,8 +67,7 @@
   "Return the state NAME that PAGE, the first by default, shows in its title.
 Arrays are lists, and false is `:false'."
   (gethash name (json-parse-string
-                 (substring (buffer-name (or page (gecko-test-buffer)))
-                            (length "*gecko: ") -1)
+                 (buffer-local-value 'gecko--title (or page (gecko-test-buffer)))
                  :array-type 'list)))
 
 (defun gecko-test-wlrctl (&rest arguments)

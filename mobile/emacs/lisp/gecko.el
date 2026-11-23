@@ -1645,6 +1645,7 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-video)
 (require 'gecko-sleep)
 (require 'gecko-downloads)
+(require 'gecko-zoom)
 (with-eval-after-load 'embark
   (require 'gecko-embark))
 

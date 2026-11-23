@@ -23,10 +23,23 @@
  *   Emacs:Places:ForgetSite {url} -> site
  *       Forgets the site of the page at URL, as the desktop's Forget About
  *       This Site does: its history, cookies, cache, permissions and
- *       whatever else is kept of it.  SITE is what was forgotten.
+ *       whatever else is kept of it.  SITE is what was forgotten. *   Emacs:Places:Zoom {url} -> zoom
+ *       The zoom the site of the page at URL has, a factor, or null for
+ *       none: what the desktop keeps of the zoom a page was given, with the
+ *       site's other preferences.
+ *   Emacs:Places:SetZoom {url, zoom}
+ *       Has the site of the page at URL keep ZOOM, or with null none.
  */
 
+// The name the desktop gives the zoom a site keeps.
+const ZOOM = "browser.content.full-zoom";
+
 const lazy = {};
+ChromeUtils.defineLazyGetter(lazy, "ContentPrefService2", () =>
+  Cc["@mozilla.org/content-pref/service;1"].getService(
+    Ci.nsIContentPrefService2
+  )
+);
 ChromeUtils.defineESModuleGetters(lazy, {
   EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
   ForgetAboutSite:
@@ -74,6 +87,8 @@ export class EmacsPlaces {
       "Emacs:Places:Unbookmark",
       "Emacs:Places:Forget",
       "Emacs:Places:ForgetSite",
+      "Emacs:Places:Zoom",
+      "Emacs:Places:SetZoom",
     ]);
   }
 
@@ -108,6 +123,24 @@ export class EmacsPlaces {
         );
       case "Emacs:Places:Forget":
         return history.remove(data.url);
+      case "Emacs:Places:Zoom":
+        return new Promise((resolve, reject) => {
+          let zoom = null;
+          lazy.ContentPrefService2.getByDomainAndName(data.url, ZOOM, null, {
+            handleResult: pref => (zoom = pref.value),
+            handleCompletion: () => resolve(zoom),
+            handleError: reject,
+          });
+        });
+      case "Emacs:Places:SetZoom":
+        return new Promise((resolve, reject) => {
+          const done = { handleCompletion: resolve, handleError: reject };
+          if (data.zoom === null) {
+            lazy.ContentPrefService2.removeByDomainAndName(data.url, ZOOM, null, done);
+          } else {
+            lazy.ContentPrefService2.set(data.url, ZOOM, data.zoom, null, done);
+          }
+        });
       case "Emacs:Places:ForgetSite": {
         const { host } = Services.io.newURI(data.url);
         await lazy.ForgetAboutSite.removeDataFromBaseDomain(host);
