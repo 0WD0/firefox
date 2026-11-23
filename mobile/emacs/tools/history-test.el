@@ -27,10 +27,13 @@ The addresses are without the server's port."
             all)))
 
 (defun history-test--shown (text)
-  "Return how the first of what TEXT is offered shows, with its seconds as N."
+  "Return how the first of what TEXT is offered shows, with its seconds as N.
+The mark of the history is HISTORY, whatever `gecko-place-marks' has."
   (pcase-let ((`((,url ,before ,after) . ,_)
                (gecko--affix-urls (gecko--complete-url text))))
-    (list (string-trim-right before) (replace-regexp-in-string ":[0-9]+" "" url)
+    (list (string-replace (alist-get 'history gecko-place-marks) "HISTORY"
+                          (string-trim-right before))
+          (replace-regexp-in-string ":[0-9]+" "" url)
           (replace-regexp-in-string "[0-9]+s\\'" "Ns" after))))
 
 (defun history-test--icon (text)
@@ -71,7 +74,7 @@ The addresses are without the server's port."
      ((history-test--places "")
       . (("http://localhost/history-test.html" history "Quokka almanac")))
      ((history-test--shown "")
-      . ("  ↺  Quokka almanac" "http://localhost/history-test.html"
+      . ("  HISTORY  Quokka almanac" "http://localhost/history-test.html"
          "  Ns"))
      ;; It shows with the icon the page names, and what was typed with none.
      ((history-test--icon "") . image)

@@ -9,13 +9,14 @@ The frames come from the stand-in producer, or from Gecko driven by
 ../host.py, for SECONDS, and the window is pictured in shot-N.png near the
 end.
 
-With "emacs", the Emacs binary EMACS is the host instead of the viewer and
-runs ../../lisp/gecko.el and its files with Evil on, finding Evil in the
-directories of HOST_LOAD_PATH (colon-separated).  It opens URL and evaluates
-ELISP at once, in an Emacs that has OUTDIR in the environment variable
-GECKO_TEST_OUT: a test, which leaves Emacs when it is done, as those of
-../gecko-test.el do.  This ends when Emacs does, with its exit status; an
-Emacs that still runs after SECONDS is pictured and ended, with status 2.
+With "emacs", EMACS is the host instead of the viewer: wdoom's launcher,
+or another that has gecko.el, Evil and the rest as wdoom has them, with
+the directories of HOST_LOAD_PATH (colon-separated) in front.  It
+evaluates ELISP and then opens URL, in an Emacs that has OUTDIR in the
+environment variable GECKO_TEST_OUT: a test, which leaves Emacs when it
+is done, as those of ../gecko-test.el do.  This ends when Emacs does,
+with its exit status; an Emacs that still runs after SECONDS is pictured
+and ended, with status 2.
 gecko.log in OUTDIR has what Gecko wrote, and with it what the consoles of
 the pages said.
 
@@ -36,7 +37,6 @@ VIEWER = f"{HERE}/build/viewer"
 PRODUCER = f"{HERE}/build/producer"
 TOUCH = f"{HERE}/build/touch.so"
 HOST = f"{HERE}/../host.py"
-HOST_LISP = f"{HERE}/../../lisp"
 GECKO = shutil.which("gecko-emacs")
 
 CONFIG = """
@@ -121,17 +121,19 @@ try:
         wait_for(lambda: os.path.exists(frames), "frames socket")
     with open(f"{out}/{'emacs' if kind == 'emacs' else 'producer'}.log", "w") as log:
         if kind == "emacs":
-            # Gecko's output is kept as it comes: a test that is ended has
-            # no time to write it.
-            start = (f'(progn (evil-mode 1) (gecko-demo "{GECKO}" "{url}")'
+            # ELISP comes first, lest Gecko have said things before it
+            # listens: loading may wait on other processes, as Emacs's
+            # version control does.  Gecko's output is kept as it comes: a
+            # test that is ended has no time to write it.
+            start = (f'(progn (require (quote gecko)) (evil-mode 1) {elisp}'
+                     f' (gecko-demo "{GECKO}" "{url}")'
                      ' (set-process-filter (car gecko--processes)'
                      '  (lambda (process output)'
                      f'   (write-region output nil "{out}/gecko.log" t (quote quiet))'
-                     '   (internal-default-process-filter process output)))'
-                     f' {elisp})')
+                     '   (internal-default-process-filter process output))))')
             load_path = [argument for directory in os.environ.get("HOST_LOAD_PATH", "").split(":")
                          if directory for argument in ("-L", directory)]
-            producer = subprocess.Popen([emacs, "-Q", *load_path, "-L", HOST_LISP, "-l", "gecko", "--eval", start],
+            producer = subprocess.Popen([emacs, *load_path, "--eval", start],
                                         env=dict(inner, GECKO_TEST_OUT=out, EMACS_GECKO_CONSOLE="1",
                                                  **gecko_vars),
                                         stdout=log, stderr=subprocess.STDOUT)

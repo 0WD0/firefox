@@ -84,10 +84,13 @@
      ((eq (window-buffer (frame-root-window)) (gecko-test-buffer 4)) . t)
      ((buffer-live-p (gecko-test-buffer 5)) . nil)))
    ;; It is forgotten, and then all of its site: the history is left with
-   ;; the two other addresses, and then with none.
+   ;; the two other addresses, and then with none.  From the page left,
+   ;; which is not offered: what a window shows once its buffer is killed
+   ;; is Emacs's choice.
    ((progn (delete-frame)
            (kill-buffer (gecko-test-buffer 3))
            (kill-buffer (gecko-test-buffer 4))
+           (pop-to-buffer-same-window (gecko-test-buffer 2))
            (gecko-forget embark-test--url))
     (((embark-test--offered "history-test")
       . ((history "Quokka almanac") (history "Quokka almanac")))))

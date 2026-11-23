@@ -14,11 +14,9 @@
 ;; own.  `gecko-browse' shows a URL in a new page, starting `gecko-program'
 ;; with the browser profile in `gecko-profile-directory' the first time;
 ;; killing a page's buffer closes it, and Gecko stops with the last one
-;; unless it downloads.
-;; Tests start a throwaway Gecko:
+;; unless it downloads.  The tests, in wdoom, start a throwaway Gecko:
 ;;
-;;     emacs -Q -L EVIL -L . -l gecko \
-;;       --eval '(gecko-demo "OBJDIR/dist/bin/gecko-emacs" "https://example.org")'
+;;     wdoom --eval '(gecko-demo "OBJDIR/dist/bin/gecko-emacs" "https://example.org")'
 ;;
 ;; A page is as large as the window that shows it live, and draws nothing
 ;; while no window shows it.  The pointer over it is the page's without
