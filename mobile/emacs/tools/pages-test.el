@@ -31,9 +31,27 @@
   "Return the name of the selected window's buffer."
   (buffer-name (window-buffer)))
 
+(defun pages-test--other-buffer ()
+  "Select a new window with a buffer that is no page, in a colour of its own."
+  (select-window (split-window-below))
+  (switch-to-buffer (get-buffer-create "pages-test"))
+  (face-remap-set-base 'default :background "#204060"))
+
+(defun pages-test--pixel ()
+  "Return the colour of a pixel of the frame that the pages leave white."
+  (gecko-test-pixel 400 300))
+
 (defconst pages-test-steps
   '((nil
-     (((pages-test--names) . ("*gecko: opener*"))))
+     (((pages-test--names) . ("*gecko: opener*"))
+      ((pages-test--pixel) . (255 255 255))))
+    ;; The picture of a page goes with the window that shows it.
+    ((progn (pages-test--other-buffer)
+            (delete-other-windows))
+     (((pages-test--shown) . "pages-test")
+      ((pages-test--pixel) . (32 64 96))))
+    ((switch-to-buffer (gecko-test-buffer))
+     (((pages-test--pixel) . (255 255 255))))
     ;; A link to a new window opens a page in front, in the opener's window.
     ((gecko-test-click 60 35)
      (((pages-test--names) . ("*gecko: blank visible*" "*gecko: opener*"))
@@ -52,9 +70,16 @@
     ;; Shown, it draws.
     ((switch-to-buffer "*gecko: plain hidden*")
      (((pages-test--shown) . "*gecko: plain visible*")))
-    ((kill-buffer (window-buffer))
+    ;; Its picture goes too when the page is closed and its window goes
+    ;; before showing anything else.
+    ((progn (pages-test--other-buffer)
+            (kill-buffer "*gecko: plain visible*")
+            (delete-other-windows))
      (((pages-test--names) . ("*gecko: opener*"))
-      ((pages-test--shown) . "*gecko: opener*")))
+      ((pages-test--pixel) . (32 64 96))))
+    ((switch-to-buffer (gecko-test-buffer))
+     (((pages-test--shown) . "*gecko: opener*")
+      ((pages-test--pixel) . (255 255 255))))
     ;; A script's new window opens in front too, and runs.
     ((gecko-test-click 60 185)
      (((pages-test--shown) . "*gecko: tab visible*")

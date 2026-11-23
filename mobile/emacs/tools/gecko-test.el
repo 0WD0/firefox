@@ -23,7 +23,8 @@
 ;;
 ;; The pages say how they are in their titles, as JSON, which
 ;; `gecko-test-page' reads.  The pointer and the keyboard are the
-;; compositor's, moved with wlrctl.
+;; compositor's, moved with wlrctl, and what the screen shows is read with
+;; grim.
 ;;
 ;; What a test leaves is in the directory `gecko-test-directory': results,
 ;; a line for each expectation, messages, what Emacs said, a picture
@@ -102,6 +103,17 @@ The Emacs frame is taken to be in the corner of the output."
   "Take a picture of the compositor's focused window into NAME.png."
   (call-process "niri" nil nil nil "msg" "action" "screenshot-window"
                 "--path" (gecko-test-file (concat name ".png"))))
+
+(defun gecko-test-pixel (x y)
+  "Return the colour the screen shows at X, Y, as (RED GREEN BLUE) of 255.
+The Emacs frame is taken to be in the corner of the output."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((coding-system-for-read 'binary))
+      (call-process "grim" nil t nil "-g" (format "%d,%d 1x1" x y)
+                    "-t" "ppm" "-"))
+    ;; The picture's one pixel ends it.
+    (append (buffer-substring (- (point-max) 3) (point-max)) nil)))
 
 ;;;; The steps
 
