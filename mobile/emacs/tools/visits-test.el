@@ -88,9 +88,12 @@ dates DATE, and what is between the columns one space."
    ;; A line's page is forgotten, and on its heading a day's visits.
    ((progn (visits-test--goto "?more") (gecko-history-forget))
     (((visits-test--lines) . ("▾ Today 1" ,visits-test--page))))
-   ((cl-letf (((symbol-function 'yes-or-no-p) #'always))
-      (goto-char (point-min))
-      (gecko-history-forget))
+   ;; The command is run by name and its question answered, as the user
+   ;; does.
+   ((progn (goto-char (point-min))
+           (gecko-test-feed-string (kbd "M-x")))
+    (((minibufferp (window-buffer)) . t)))
+   ((gecko-test-feed-string (kbd "gecko-history-forget RET yes RET"))
     (((visits-test--lines) . ("The history is empty"))))))
 
 ;;; visits-test.el ends here
