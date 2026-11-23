@@ -77,12 +77,15 @@ if any(TESTS[name].get("http") for name in names):
 
         # For the downloads: a file is one to save if asked for with
         # ?attach, and slow.bin comes slowly, from where a range says.
+        # For the icons: a picture asked for with ?late comes late.
         def end_headers(self):
             if self.path.endswith("?attach"):
                 self.send_header("Content-Disposition", "attachment")
             super().end_headers()
 
         def do_GET(self):
+            if self.path.endswith(".png?late"):
+                time.sleep(3)
             if self.path != "/slow.bin":
                 return super().do_GET()
             size, piece = 4 << 20, 64 << 10

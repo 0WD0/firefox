@@ -9,9 +9,10 @@
 ;; The lists of what Gecko keeps, such as its history, are Surfaces of one
 ;; App of Appkit's, which is there while Gecko runs and such a list is.
 ;; What they show is Gecko's, so the App keeps none of it: it tells them
-;; when Gecko says it changed, on the topic `places' for the history, and
-;; they ask Gecko themselves, with the Effects of `gecko-app-ask'.  Gecko
-;; stays while one of them is there.
+;; when Gecko says it changed, on the topic `places' for the history and
+;; on `icons', with their addresses, for the icons of pages, and they ask
+;; Gecko themselves, with the Effects of `gecko-app-ask'.  Gecko stays
+;; while one of them is there.
 
 ;;; Code:
 
@@ -32,6 +33,9 @@
      (let ((count (1+ (plist-get model :places))))
        (appkit-next :model (list :places count) :render appkit-render-none
                     :commands (list (appkit-command-publish 'places count)))))
+    (`(icons-changed ,urls)
+     (appkit-next :model model :render appkit-render-none
+                  :commands (list (appkit-command-publish 'icons urls))))
     (_ (appkit-next-reject (format "Not a message for Gecko's App: %S"
                                    message)))))
 
@@ -66,6 +70,13 @@ they return the message that tells of it."
            (lambda (&rest _)
              (when (appkit-app-live-p gecko-app--app)
                (appkit-app-post gecko-app--app 'places-changed))))
+
+(gecko--on "Emacs:Places:IconsChanged"
+           (lambda (_event data _message)
+             (when (appkit-app-live-p gecko-app--app)
+               (appkit-app-post
+                gecko-app--app
+                `(icons-changed ,(append (gethash "urls" data) nil))))))
 
 (add-hook 'gecko--busy-functions
           (lambda ()

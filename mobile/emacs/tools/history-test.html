@@ -4,5 +4,11 @@
    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
 <meta charset="utf-8">
 <title>Quokka almanac</title>
-<link rel="icon" href="history-test.png">
+<script>
+  // Asked for with ?late, the page names an icon the server is slow with.
+  const icon = document.createElement("link");
+  icon.rel = "icon";
+  icon.href = "history-test.png" + (location.search == "?late" ? "?late" : "");
+  document.head.append(icon);
+</script>
 <p>A page to have been to.</p>
