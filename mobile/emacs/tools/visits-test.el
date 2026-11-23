@@ -8,7 +8,7 @@
 
 ;; A test for gecko-test.el: `tools/test visits'.  The page comes from a
 ;; server, as the history keeps no pages from files apart, and asked for
-;; with ?late it names an icon that comes late.
+;; with ?late it names an icon that comes late, with ?bare none.
 
 ;;; Code:
 
@@ -102,6 +102,13 @@ dates DATE, and what is between the columns one space."
       . ("▾ Today 1"
          "Quokka almanac http://localhost/history-test.html?late HH:MM"))
      ((visits-test--icon "?late ") . space)))
-   ((ignore) (((visits-test--icon "?late ") . image)))))
+   ((ignore) (((visits-test--icon "?late ") . image)))
+   ;; A page without an icon has that of another at its host.
+   ((gecko-browse-background (concat (gecko-test-local 'gecko--url) "?bare"))
+    (((visits-test--lines)
+      . ("▾ Today 2"
+         "Quokka almanac http://localhost/history-test.html?bare HH:MM"
+         "Quokka almanac http://localhost/history-test.html?late HH:MM"))
+     ((visits-test--icon "?bare ") . image)))))
 
 ;;; visits-test.el ends here

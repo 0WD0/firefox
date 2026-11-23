@@ -8,9 +8,11 @@
  * as the desktop's LinkHandlerParent does without its tabs.  The host
  * sends the runtime
  *
- *   Emacs:Places:Icons {urls, size} -> [{type, data} or null]
+ *   Emacs:Places:Icons {urls, size, host} -> [{type, data} or null]
  *       The icon of the page at each of URLS that is nearest SIZE pixels
- *       wide: its MIME TYPE and its DATA in base 64.
+ *       wide: its MIME TYPE and its DATA in base 64.  With HOST, a page
+ *       without one has that of another page at its host and port, as
+ *       Chromium's history has its pages.
  *
  * and the runtime sends the host
  *
@@ -67,6 +69,28 @@ function createICO(images) {
     dataOffset += image.byteLength;
   });
   return buffer;
+}
+
+// The page with an icon that one without, at URI, has its icon from, as
+// Chromium's FaviconDatabase::FindBestPageURLForHost finds it: one at the
+// same host, by HTTP or HTTPS.  Of those, the one used most.
+async function pageWithIcon(db, uri) {
+  const [row] = await db.executeCached(
+    `SELECT h.url FROM moz_places h
+     JOIN moz_pages_w_icons p
+       ON p.page_url_hash = h.url_hash AND p.page_url = h.url
+     WHERE h.rev_host = :rev_host
+       AND (substr(h.url, 1, length(:http)) = :http
+            OR substr(h.url, 1, length(:https)) = :https)
+     ORDER BY h.frecency DESC
+     LIMIT 1`,
+    {
+      rev_host: lazy.PlacesUtils.getReversedHost(uri),
+      http: `http://${uri.hostPort}/`,
+      https: `https://${uri.hostPort}/`,
+    }
+  );
+  return row && Services.io.newURI(row.getResultByName("url"));
 }
 
 export class LinkHandlerParent extends JSWindowActorParent {
@@ -155,13 +179,30 @@ export class EmacsIcons {
     });
   }
 
-  onEvent(event, { urls, size }, callback) {
+  onEvent(event, { urls, size, host }, callback) {
+    const iconOf = uri =>
+      lazy.PlacesUtils.favicons.getFaviconForPage(uri, size);
+    // The icons of hosts, by host and port, for the pages of a host.
+    const hosts = new Map();
+    const iconOfHost = uri => {
+      if (!hosts.has(uri.hostPort)) {
+        hosts.set(
+          uri.hostPort,
+          lazy.PlacesUtils.promiseDBConnection()
+            .then(db => pageWithIcon(db, uri))
+            .then(page => page && iconOf(page))
+        );
+      }
+      return hosts.get(uri.hostPort);
+    };
     Promise.all(
       urls.map(async url => {
-        const icon = await lazy.PlacesUtils.favicons.getFaviconForPage(
-          Services.io.newURI(url),
-          size
-        );
+        const uri = Services.io.newURI(url);
+        const icon =
+          (await iconOf(uri)) ??
+          (host && ["http", "https"].includes(uri.scheme)
+            ? await iconOfHost(uri)
+            : null);
         return (
           icon && {
             type: icon.mimeType,

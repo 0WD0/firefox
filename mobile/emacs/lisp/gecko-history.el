@@ -213,12 +213,15 @@ table from their keys to their conses in ENTRIES.")
   (appkit-cancellation-create :kind 'logical :cancel #'ignore))
 
 (defun gecko-history--load-icons ()
-  "Ask Gecko for the icons asked for, those of a size at once."
+  "Ask Gecko for the icons asked for, those of a size at once.
+A page without an icon has that of another page at its host, as
+Chromium's history has it: most pages listed were gone to before Gecko
+kept their icons."
   (pcase-dolist (`(,size . ,asked)
                  (seq-group-by #'cadr (cl-shiftf gecko-history--icons-asked nil)))
     (gecko--request
      "Emacs:Places:Icons"
-     `((urls . ,(vconcat (mapcar #'car asked))) (size . ,size))
+     `((urls . ,(vconcat (mapcar #'car asked))) (size . ,size) (host . t))
      (lambda (answer ok)
        (if ok
            (cl-mapc (lambda (one icon)
@@ -353,7 +356,11 @@ table from their keys to their conses in ENTRIES.")
             (cells (make-hash-table :test #'equal)))
         (cl-loop for cell on entries
                  do (puthash (appkit-directory-entry-key (car cell)) cell cells))
-        (setq gecko-history--drawn (list from entries cells))))
+        (setq gecko-history--drawn (list from entries cells))
+        ;; The lines are drawn before what shows is looked at: one that
+        ;; comes at the top scrolls nothing, so it is not seen to show.
+        (appkit-with-content-update surface
+          (appkit-directory-reconcile directory entries))))
     (pcase-let ((`(,_ ,entries ,cells) gecko-history--drawn))
       ;; The lines of the pages with other icons ask for them again.
       (when (and urls (not fresh))
@@ -382,7 +389,7 @@ table from their keys to their conses in ENTRIES.")
                 (push (list key demand) demands)
               (gecko-history--set-icon cell icon)
               (setq changed t)))))
-      (when (or fresh changed)
+      (when changed
         (appkit-with-content-update surface
           (appkit-directory-reconcile directory entries))))
     (appkit-resource-rows-result (nreverse demands) t :budget 128)))
