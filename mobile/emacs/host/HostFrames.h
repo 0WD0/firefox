@@ -5,6 +5,7 @@
 #ifndef mozilla_widget_HostFrames_h
 #define mozilla_widget_HostFrames_h
 
+#include "Units.h"
 #include "mozilla/layers/NativeLayer.h"
 #include "mozilla/widget/IMEData.h"
 #include "nsTArray.h"
@@ -69,6 +70,11 @@ void HostSetFieldLook(uint32_t aColor, uint32_t aBackground, uint32_t aCaret,
 
 // Tells the host whether a view's page is fullscreen and holds the pointer.
 void HostSetScreen(uint32_t aView, bool aFullscreen, bool aPointerLocked);
+
+// Tells the host that the view of a popup shows at aRect of the view of its
+// window, aRoot, or with an empty aRect that it no longer shows.
+void HostPlacePopup(uint32_t aView, uint32_t aRoot,
+                    const LayoutDeviceIntRect& aRect);
 
 }  // namespace widget
 }  // namespace mozilla

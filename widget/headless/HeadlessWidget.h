@@ -144,6 +144,8 @@ class HeadlessWidget final : public nsIWidget {
   static StaticAutoPtr<nsTArray<HeadlessWidget*>> sWidgets;
   const uint32_t mHostView = ++sLastHostView;
   bool mPointerLocked = false;
+  // Where the host last heard a popup shows on the view of its window.
+  LayoutDeviceIntRect mHostPopup;
   bool mEnabled;
   bool mVisible;
   bool mDestroyed;
@@ -164,6 +166,8 @@ class HeadlessWidget final : public nsIWidget {
   void ApplySizeModeSideEffects();
   // Move while maintaining size mode.
   void MoveInternal(int32_t aX, int32_t aY);
+  // Tells the host where a popup shows, if that changed.
+  void PlacePopup();
   // Resize while maintaining size mode.
   void ResizeInternal(int32_t aWidth, int32_t aHeight, bool aRepaint);
   // Similarly, we must track the active window ourselves in order
