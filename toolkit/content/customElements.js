@@ -954,5 +954,26 @@
     ]) {
       Services.scriptloader.loadSubScript(script, window);
     }
+  } else if (
+    document.documentURI == "chrome://geckoview/content/geckoview.xhtml"
+  ) {
+    // Menus that the front end opens over a page, the DevTools' among them,
+    // are made here: XUL's menus, and their look, come with the first.
+    let menus = () => {
+      menus = () => {};
+      windowUtils.loadSheetUsingURIString(
+        "chrome://global/skin/global.css",
+        Ci.nsIDOMWindowUtils.AUTHOR_SHEET
+      );
+      for (let script of ["arrowscrollbox", "menu", "menupopup"]) {
+        Services.scriptloader.loadSubScript(
+          `chrome://global/content/elements/${script}.js`,
+          window
+        );
+      }
+    };
+    for (let tag of ["menupopup", "menu", "menuitem", "menucaption"]) {
+      customElements.setElementCreationCallback(tag, () => menus());
+    }
   }
 })();
