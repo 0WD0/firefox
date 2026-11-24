@@ -6,7 +6,8 @@
 
 ;;; Commentary:
 
-;; A test for gecko-test.el: `tools/test devtools'.  The page's toolbox
+;; A test for gecko-test.el: `tools/test devtools'.  The page comes from
+;; a server, as links of the web are to come from one.  The page's toolbox
 ;; and about:debugging are pages, which say in their titles that they
 ;; came.  For remote debugging the client is the test, which speaks the
 ;; DevTools protocol as a desktop Firefox's about:debugging does: packets
@@ -84,10 +85,29 @@ Any process can connect to one."
            collect (buffer-local-value 'gecko--title page)))
 
 (defun devtools-test--console ()
-  "Return the console actor of the page's target, once it came."
+  "Return the console actor of the target that came last."
   (seq-some (lambda (packet)
-              (alist-get 'consoleActor (alist-get 'frame packet)))
+              (alist-get 'consoleActor (or (alist-get 'frame packet)
+                                           (alist-get 'process packet))))
             devtools-test--packets))
+
+(defun devtools-test--process ()
+  "Return the descriptor of Gecko's main process, once it came."
+  (seq-some (lambda (packet)
+              (alist-get 'actor (alist-get 'processDescriptor packet)))
+            devtools-test--packets))
+
+(defun devtools-test--evaluate (text)
+  "Have the console of the target that came last evaluate TEXT."
+  (devtools-test--send `((to . ,(devtools-test--console))
+                         (type . "evaluateJSAsync") (text . ,text))))
+
+(defun devtools-test--opened (end)
+  "Return whether a page whose address ends in END is open."
+  (and (seq-find (lambda (page)
+                   (string-suffix-p end (buffer-local-value 'gecko--url page)))
+                 (hash-table-values gecko--pages))
+       t))
 
 (gecko-test-run
  '(;; The page's toolbox is a page beside it, which comes again.
@@ -132,10 +152,30 @@ Any process can connect to one."
                                    (alist-get 'tabs (devtools-test--answer nil)))))
        (type . "getTarget")))
     (((stringp (devtools-test--console)) . t)))
-   ((devtools-test--send `((to . ,(devtools-test--console))
-                           (type . "evaluateJSAsync") (text . "document.title")))
+   ((devtools-test--evaluate "document.title")
     (((alist-get 'result (devtools-test--answer "evaluationResult"))
       . "Wombat field notes")))
+   ;; The DevTools open links in pages, as the desktop's windows do: those
+   ;; of the front end, and those of the web that a page of no site may
+   ;; load, and not as the DevTools.
+   ((devtools-test--send '((to . "root") (type . "getProcess") (id . 0)))
+    (((stringp (devtools-test--process)) . t)))
+   ((devtools-test--send `((to . ,(devtools-test--process)) (type . "getTarget")))
+    (((stringp (alist-get 'consoleActor
+                          (alist-get 'process (devtools-test--answer nil))))
+      . t)))
+   ((devtools-test--evaluate
+     (format "const w = Services.wm.getMostRecentWindow(null);
+w.openTrustedLinkIn('%s?trusted', 'tab');
+w.openWebLinkIn('%s?web', 'tab');
+w.openWebLinkIn('file:///?file', 'tab');
+w.openWebLinkIn('data:text/html,inherits', 'tab');"
+             (gecko-test-local 'gecko--url) (gecko-test-local 'gecko--url)))
+    (((devtools-test--opened "?trusted") . t)
+     ((devtools-test--opened "?web") . t)
+     ((devtools-test--opened "?file") . nil)
+     ((devtools-test--opened "inherits") . nil))
+    :settle 2)
    ;; Denied, it is closed.
    ((devtools-test--connect)
     (((devtools-test--asked) . t)))
