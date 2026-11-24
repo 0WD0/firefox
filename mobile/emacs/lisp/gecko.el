@@ -76,7 +76,7 @@
 ;; - gecko-sleep.el: pages that sleep;
 ;; - gecko-downloads.el: downloads;
 ;; - gecko-zoom.el: the zoom of pages;
-;; - gecko-devtools.el: Firefox's DevTools, connected from afar;
+;; - gecko-devtools.el: Firefox's DevTools;
 ;; - gecko-history.el: the list of the history, with Appkit, for which
 ;;   gecko-app.el has Gecko as an App of Appkit's.
 ;;

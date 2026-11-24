@@ -6,7 +6,11 @@
 
 ;;; Commentary:
 
-;; The pages are debugged as GeckoView's are, remotely: with
+;; `gecko-devtools' shows Firefox's DevTools for a page in a page of their
+;; own beside it, a toolbox as the desktop's F12 has it, and the pages of
+;; Gecko's DevTools, such as about:debugging, open as any others.
+;;
+;; The pages are also debugged as GeckoView's are, remotely: with
 ;; `gecko-remote-debugging-mode' on, Gecko's DevTools server listens on
 ;; localhost at `gecko-remote-debugging-port', and a desktop Firefox's
 ;; about:debugging connects to it as to a network location, to inspect,
@@ -23,6 +27,18 @@
 It is that of Firefox's --start-debugger-server.  Setting it takes
 effect when `gecko-remote-debugging-mode' is turned on."
   :type 'natnum)
+
+;;;###autoload
+(defun gecko-devtools ()
+  "Show Firefox's DevTools for the page, in another window.
+They are a page of their own, which comes again if open."
+  (interactive)
+  (let ((url (format "about:devtools-toolbox?type=tab&id=%d"
+                     (gecko--query "browserId"))))
+    (if-let* ((toolbox (gecko--page-showing url)))
+        (pop-to-buffer toolbox (gecko--display-action 'other))
+      (gecko--new-page 'other nil `((uri . ,url) (flags . 0))
+                       (current-buffer) url))))
 
 (defun gecko--remote-debugging-set ()
   "Have Gecko's DevTools server listen as `gecko-remote-debugging-mode' says."
