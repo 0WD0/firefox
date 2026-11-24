@@ -910,6 +910,8 @@ export class EmacsCommandChild extends JSWindowActorChild {
 export class EmacsCommandParent extends JSWindowActorParent {
   // The operations of the host that are done here, not in the page.
   ops = {
+    // The browser's ID, by which about:devtools-toolbox finds the page.
+    browserId: async () => this.browsingContext.top.browserId,
     // The saved logins that go with the field used last, without their
     // passwords.
     logins: async () => {

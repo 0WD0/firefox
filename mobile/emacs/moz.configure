@@ -22,6 +22,10 @@ imply_option("MOZ_APP_ID", "{1fa90726-ef28-458a-a9b5-5321821aa9a2}")
 imply_option("BROWSER_CHROME_URL", "chrome://geckoview/content/geckoview.xhtml")
 imply_option("--enable-updater", False)
 
+# The DevTools whole, as the desktop's, for about:debugging and its toolboxes
+# in pages of their own.
+imply_option("MOZ_DEVTOOLS", "all")
+
 # Headless compositor widgets can hand their frames to the host (host/frames.h).
 set_define("MOZ_HOST_FRAMES", True)
 

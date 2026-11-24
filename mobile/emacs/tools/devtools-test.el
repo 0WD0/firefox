@@ -6,10 +6,11 @@
 
 ;;; Commentary:
 
-;; A test for gecko-test.el: `tools/test devtools'.  The client is the
-;; test, which speaks the DevTools protocol as a desktop Firefox's
-;; about:debugging does: packets of JSON, each after its length and a
-;; colon.
+;; A test for gecko-test.el: `tools/test devtools'.  The page's toolbox
+;; and about:debugging are pages, which say in their titles that they
+;; came.  For remote debugging the client is the test, which speaks the
+;; DevTools protocol as a desktop Firefox's about:debugging does: packets
+;; of JSON, each after its length and a colon.
 
 ;;; Code:
 
@@ -75,6 +76,13 @@ Any process can connect to one."
                             (process-id gecko))
                     (shell-command-to-string "ss -xlp"))))
 
+(defun devtools-test--toolboxes ()
+  "Return the titles of the pages that are toolboxes."
+  (cl-loop for page being the hash-values of gecko--pages
+           when (string-prefix-p "about:devtools-toolbox"
+                                 (buffer-local-value 'gecko--url page))
+           collect (buffer-local-value 'gecko--title page)))
+
 (defun devtools-test--console ()
   "Return the console actor of the page's target, once it came."
   (seq-some (lambda (packet)
@@ -82,7 +90,20 @@ Any process can connect to one."
             devtools-test--packets))
 
 (gecko-test-run
- '(;; Nothing listens until the mode is on.  The questions are answered
+ '(;; The page's toolbox is a page beside it, which comes again.
+   ((gecko-devtools)
+    (((devtools-test--toolboxes) . ("Toolbox - Tab / Wombat field notes"))
+     ((length (window-list)) . 2))
+    :within 20)
+   ((progn (select-window (get-buffer-window (gecko-test-buffer)))
+           (gecko-devtools))
+    (((devtools-test--toolboxes) . ("Toolbox - Tab / Wombat field notes"))
+     ((string-prefix-p "about:devtools-toolbox" gecko--url) . t)))
+   ;; The pages of the DevTools are pages.
+   ((gecko-browse "about:debugging#/runtime/this-firefox")
+    (((buffer-local-value 'gecko--title (window-buffer))
+      . "Debugging - Runtime / this-firefox")))
+   ;; Nothing listens until the mode is on.  The questions are answered
    ;; from the keyboard, in the minibuffer.
    ((setq gecko-remote-debugging-port (+ 20000 (random 20000))
           use-dialog-box nil)
@@ -96,14 +117,19 @@ Any process can connect to one."
    ((gecko-test-feed-string (kbd "yes RET"))
     (((alist-get 'applicationType (devtools-test--answer nil)) . "browser")))
    ((devtools-test--send '((to . "root") (type . "listTabs")))
-    (((equal (mapcar (lambda (tab) (alist-get 'url tab))
-                     (alist-get 'tabs (devtools-test--answer nil)))
-             (list (gecko-test-local 'gecko--url)))
+    (((and (member (gecko-test-local 'gecko--url)
+                   (mapcar (lambda (tab) (alist-get 'url tab))
+                           (alist-get 'tabs (devtools-test--answer nil))))
+           t)
       . t))
     :within 10)
    ;; Its target runs what the console is given in it, as a toolbox does.
    ((devtools-test--send
-     `((to . ,(alist-get 'actor (car (alist-get 'tabs (devtools-test--answer nil)))))
+     `((to . ,(alist-get 'actor
+                         (seq-find (lambda (tab)
+                                     (equal (alist-get 'url tab)
+                                            (gecko-test-local 'gecko--url)))
+                                   (alist-get 'tabs (devtools-test--answer nil)))))
        (type . "getTarget")))
     (((stringp (devtools-test--console)) . t)))
    ((devtools-test--send `((to . ,(devtools-test--console))

@@ -29,3 +29,11 @@ if CONFIG["HAVE_CLOCK_MONOTONIC"]:
 JS_PREFERENCE_PP_FILES += [
     "emacs.js",
 ]
+
+# The DevTools' preferences, which the desktop keeps among its own.
+GeneratedFile(
+    "devtools.js",
+    script="generate_devtools_prefs.py",
+    inputs=["/browser/app/profile/firefox.js"],
+)
+FINAL_TARGET_FILES.defaults.pref += ["!devtools.js"]
