@@ -11,7 +11,9 @@
 ;; and about:debugging are pages, which say in their titles that they
 ;; came.  For remote debugging the client is the test, which speaks the
 ;; DevTools protocol as a desktop Firefox's about:debugging does: packets
-;; of JSON, each after its length and a colon.
+;; of JSON, each after its length and a colon.  Through it the test makes
+;; a menu in the window of the page, as the DevTools make theirs, a popup
+;; that shows over the page.
 
 ;;; Code:
 
@@ -109,6 +111,55 @@ Any process can connect to one."
                  (hash-table-values gecko--pages))
        t))
 
+(defun devtools-test--in-window (js)
+  "Return JS run with `w', the window of the page."
+  (format "{ const w = [...Services.wm.getEnumerator('navigator:geckoview')]
+  .find(w => w.browser.currentURI.spec == '%s');
+%s }" (gecko-test-local 'gecko--url) js))
+
+(defun devtools-test--window (js)
+  "Have Gecko run JS with `w', the window of the page."
+  (devtools-test--evaluate (devtools-test--in-window js)))
+
+(defun devtools-test--ask (js)
+  "Return what JS, with `w' the window of the page, came to when last run,
+and run it again."
+  (let ((text (devtools-test--in-window js)))
+    (prog1 (alist-get 'result
+                      (seq-find (lambda (packet)
+                                  (equal (alist-get 'input packet) text))
+                                devtools-test--packets))
+      (devtools-test--evaluate text))))
+
+(defconst devtools-test--open-menu
+  "if (!w.menu) {
+  const d = w.document;
+  const item = d.createXULElement('menuitem');
+  item.setAttribute('label', 'Wombat');
+  item.style.cssText = 'appearance: none; background: rgb(0, 255, 0);'
+    + ' min-width: 160px';
+  item.addEventListener('command', () => w.heard.push('command'));
+  w.menu = d.createXULElement('menupopup');
+  w.menu.append(item);
+  for (const type of ['popupshown', 'popuphidden'])
+    w.menu.addEventListener(type, () => w.heard.push(type));
+  d.documentElement.append(d.createXULElement('popupset'));
+  d.querySelector('popupset').append(w.menu);
+}
+w.heard = [];
+w.menu.openPopup(w.browser, 'overlap', 40, 40);"
+  "What opens the test's menu over the page, at 40, 40 of it.")
+
+(defun devtools-test--heard ()
+  "Return what the menu heard when last asked, and ask again."
+  (devtools-test--ask "w.heard.join()"))
+
+(defun devtools-test--pixel (x y)
+  "Return the colour at X, Y of the page."
+  (pcase-let ((`(,left ,top . ,_)
+               (window-body-pixel-edges (get-buffer-window (gecko-test-buffer)))))
+    (gecko-test-pixel (+ left x) (+ top y))))
+
 (gecko-test-run
  '(;; The page's toolbox is a page beside it, which comes again.
    ((gecko-devtools)
@@ -176,6 +227,28 @@ w.openWebLinkIn('data:text/html,inherits', 'tab');"
      ((devtools-test--opened "?file") . nil)
      ((devtools-test--opened "inherits") . nil))
     :settle 2)
+   ;; A menu shows over the page, and the pointer there is its own.
+   ((progn (delete-other-windows)
+           (switch-to-buffer (gecko-test-buffer))
+           (devtools-test--window devtools-test--open-menu))
+    (((devtools-test--heard) . "popupshown")
+     ;; Its item is as high as its label.
+     ((devtools-test--ask "w.menu.firstChild.getBoundingClientRect().height > 10")
+      . t)
+     ((devtools-test--pixel 180 55) . (0 255 0))))
+   ((gecko-test-click 180 55)
+    (((devtools-test--heard) . "popupshown,command,popuphidden")
+     ((equal (devtools-test--pixel 180 55) '(0 255 0)) . nil)))
+   ;; A click outside it closes it, and so does a window that shows
+   ;; something else.
+   ((devtools-test--window devtools-test--open-menu)
+    (((devtools-test--heard) . "popupshown")))
+   ((gecko-test-click 400 300)
+    (((devtools-test--heard) . "popupshown,popuphidden")))
+   ((devtools-test--window devtools-test--open-menu)
+    (((devtools-test--heard) . "popupshown")))
+   ((switch-to-buffer "*scratch*")
+    (((devtools-test--heard) . "popupshown,popuphidden")))
    ;; Denied, it is closed.
    ((devtools-test--connect)
     (((devtools-test--asked) . t)))
