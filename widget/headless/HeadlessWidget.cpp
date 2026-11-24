@@ -118,6 +118,7 @@ void HeadlessWidget::Destroy() {
   }
   LOG(("HeadlessWidget::Destroy [%p]\n", (void*)this));
   mDestroyed = true;
+  PlacePopup();
   sWidgets->RemoveElement(this);
 
   if (sActiveWindows) {
@@ -199,9 +200,29 @@ void HeadlessWidget::Show(bool aState) {
   }
 
   ApplySizeModeSideEffects();
+  PlacePopup();
 }
 
 bool HeadlessWidget::IsVisible() const { return mVisible; }
+
+void HeadlessWidget::PlacePopup() {
+#ifdef MOZ_HOST_FRAMES
+  if (mWindowType != WindowType::Popup || !gfxPlatform::HostPresentsFrames()) {
+    return;
+  }
+  // Popups are screen coordinates, as is the window of their view.
+  auto* root = static_cast<HeadlessWidget*>(GetTopLevelWidget());
+  const LayoutDeviceIntRect place =
+      mVisible && !mDestroyed && root != this
+          ? mBounds - root->mBounds.TopLeft()
+          : LayoutDeviceIntRect();
+  if (place.IsEqualEdges(mHostPopup) || root == this) {
+    return;
+  }
+  mHostPopup = place;
+  HostPlacePopup(mHostView, root->mHostView, place);
+#endif
+}
 
 void HeadlessWidget::SetFocus(Raise aRaise,
                               mozilla::dom::CallerType aCallerType) {
@@ -318,6 +339,7 @@ void HeadlessWidget::MoveInternal(int32_t aX, int32_t aY) {
 
   mBounds.MoveTo(aX, aY);
   NotifyWindowMoved(mBounds.TopLeft());
+  PlacePopup();
 }
 
 LayoutDeviceIntPoint HeadlessWidget::WidgetToScreenOffset() {
@@ -356,6 +378,7 @@ void HeadlessWidget::ResizeInternal(int32_t aWidth, int32_t aHeight,
   if (mAttachedWidgetListener) {
     mAttachedWidgetListener->WindowResized(this, mBounds.Size());
   }
+  PlacePopup();
 }
 
 void HeadlessWidget::Resize(const DesktopRect& aRect, bool aRepaint) {

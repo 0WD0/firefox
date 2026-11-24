@@ -39,6 +39,7 @@
 #include "mozilla/widget/DMABufSurface.h"
 #include "mozilla/widget/HeadlessWidget.h"
 #include "mozilla/widget/WaylandBuffer.h"
+#include "nsIRollupListener.h"
 #include "nsITimer.h"
 #include "nsThreadUtils.h"
 #include "prenv.h"
@@ -71,6 +72,48 @@ class HostPointer final {
   uint32_t mPressedButton = 0;
   int32_t mClicks = 0;
 };
+
+// A press or a turn of the wheel outside the open popups rolls them up, as
+// on GTK, but not one in a menu of the same kind as the open one, which may
+// be its submenu.  True if the event was the rollup's alone.
+static bool RollupOutside(nsIWidget* aWidget, const LayoutDeviceIntPoint& aPoint,
+                          bool aIsWheel) {
+  nsIRollupListener* listener = nsIWidget::GetActiveRollupListener();
+  nsCOMPtr<nsIWidget> popup = listener ? listener->GetRollupWidget() : nullptr;
+  if (!popup || popup == aWidget) {
+    return false;
+  }
+  bool consume = false;
+  if (aIsWheel) {
+    consume = listener->ShouldConsumeOnMouseWheelEvent();
+    if (!listener->ShouldRollupOnMouseWheelEvent()) {
+      return consume;
+    }
+  }
+  nsIRollupListener::RollupOptions options;
+  AutoTArray<nsIWidget*, 5> chain;
+  const uint32_t sameKind = listener->GetSubmenuWidgetChain(&chain);
+  if (const auto index = chain.IndexOf(aWidget); index != chain.NoIndex) {
+    if (index < sameKind) {
+      return consume;
+    }
+    options.mCount = sameKind;
+  }
+  const LayoutDeviceIntPoint point = aPoint + aWidget->WidgetToScreenOffset();
+  if (!aIsWheel) {
+    options.mPoint = &point;
+  }
+  return listener->Rollup(options) || consume;
+}
+
+// The host no longer shows a view, whose popups close.
+static void Rollup(uint32_t aView) {
+  nsIRollupListener* listener = nsIWidget::GetActiveRollupListener();
+  nsCOMPtr<nsIWidget> popup = listener ? listener->GetRollupWidget() : nullptr;
+  if (popup && popup->GetTopLevelWidget() == HeadlessWidget::FromHostView(aView)) {
+    listener->Rollup({});
+  }
+}
 
 void HostPointer::Handle(const PointerPacket& aPacket) {
   // Main thread only, like the widgets.
@@ -128,7 +171,8 @@ void HostPointer::Handle(const PointerPacket& aPacket) {
           MouseButtonsFlag::ePrimaryFlag, MouseButtonsFlag::eMiddleFlag,
           MouseButtonsFlag::eSecondaryFlag, MouseButtonsFlag::e4thFlag,
           MouseButtonsFlag::e5thFlag};
-      if (button.button >= std::size(kFlags)) {
+      if (button.button >= std::size(kFlags) ||
+          (button.pressed && RollupOutside(widget, point, false))) {
         break;
       }
       if (button.pressed) {
@@ -166,6 +210,9 @@ void HostPointer::Handle(const PointerPacket& aPacket) {
     }
     case EMACS_POINTER_AXIS: {
       const auto& axis = aPacket.axis;
+      if (RollupOutside(widget, point, true)) {
+        break;
+      }
       WidgetWheelEvent event(true, eWheel, widget);
       init(event);
       event.mIsNoLineOrPageDelta = true;
@@ -566,6 +613,7 @@ void FrameChannel::Read() {
     emacs_field_select select;
     emacs_field_resync resync;
     emacs_field_picture picture;
+    emacs_rollup rollup;
   } packet;
   // The parts of a long edit so far.
   nsCString edit;
@@ -649,6 +697,10 @@ void FrameChannel::Read() {
             "HostKeyboard::Select", [select = packet.select] {
               HostKeyboard::Get()->Select(select);
             }));
+        break;
+      case EMACS_ROLLUP:
+        NS_DispatchToMainThread(NS_NewRunnableFunction(
+            "Rollup", [view = packet.rollup.view] { Rollup(view); }));
         break;
       case EMACS_FIELD_RESYNC:
         NS_DispatchToMainThread(NS_NewRunnableFunction(
@@ -999,6 +1051,13 @@ void HostSetFieldLook(uint32_t aColor, uint32_t aBackground, uint32_t aCaret,
 void HostSetScreen(uint32_t aView, bool aFullscreen, bool aPointerLocked) {
   FrameChannel::Get().SendPacket(
       emacs_view_screen{EMACS_VIEW_SCREEN, aView, aFullscreen, aPointerLocked});
+}
+
+void HostPlacePopup(uint32_t aView, uint32_t aRoot,
+                    const LayoutDeviceIntRect& aRect) {
+  FrameChannel::Get().SendPacket(
+      emacs_popup{EMACS_POPUP, aView, aRoot, aRect.x, aRect.y,
+                  uint32_t(aRect.width), uint32_t(aRect.height)});
 }
 
 HostNativeLayerRoot::HostNativeLayerRoot(uint32_t aView) : mView(aView) {

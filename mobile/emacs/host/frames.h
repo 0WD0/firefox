@@ -54,6 +54,10 @@ enum {
   EMACS_FIELD_BOX = 19,
   /* Host to Gecko.  */
   EMACS_TOUCH = 20,
+  /* Gecko to host.  */
+  EMACS_POPUP = 21,
+  /* Host to Gecko.  */
+  EMACS_ROLLUP = 22,
 };
 
 #define EMACS_FRAME_MAX_PLANES 4
@@ -316,6 +320,27 @@ struct emacs_field_picture {
   uint32_t buffer;
   uint32_t width, height;
   uint32_t stride;
+};
+
+/* VIEW is a popup of the view ROOT, such as a menu, a panel or a tooltip,
+   and shows over ROOT's frames, beyond them if it is larger: its top left
+   corner is at X, Y of them, in pixels of ROOT's frames, and it is WIDTH
+   by HEIGHT pixels of its own.  Its frames come as any view's, and the
+   pointer over it is its own.  Gecko sends this when the popup shows,
+   whenever it moves or changes size, and with no size once it is gone.  */
+struct emacs_popup {
+  uint32_t type;
+  uint32_t view;
+  uint32_t root;
+  int32_t x, y;
+  uint32_t width, height;
+};
+
+/* The host no longer shows VIEW, or the user went elsewhere: its popups
+   close, as when a window loses the focus.  */
+struct emacs_rollup {
+  uint32_t type;
+  uint32_t view;
 };
 
 #endif /* mozilla_emacs_frames_h */
