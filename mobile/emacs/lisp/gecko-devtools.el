@@ -40,6 +40,14 @@ They are a page of their own, which comes again if open."
       (gecko--new-page 'other nil `((uri . ,url) (flags . 0))
                        (current-buffer) url))))
 
+(defun gecko-devtools-inspect (target)
+  "Show the element TARGET in the inspector of the page's DevTools.
+TARGET is the element a context menu of the page is for, as
+`gecko-context' has it."
+  ;; Gecko waits for the toolbox, which may take a while to open.
+  (gecko--page "inspect" `((target . ,target)))
+  (gecko-devtools))
+
 (defun gecko--remote-debugging-set ()
   "Have Gecko's DevTools server listen as `gecko-remote-debugging-mode' says."
   (when (process-live-p gecko--connection)
