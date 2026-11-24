@@ -81,6 +81,41 @@ export class EmacsLinkChild extends JSWindowActorChild {
   }
 }
 
+/**
+ * Has WINDOW, a session's, open links in new pages as the desktop's windows
+ * do for the code of the front end, the DevTools' among it:
+ * openWebLinkIn(url, where, params) a link of the web, which loads only
+ * what its params.triggeringPrincipal, or else a page of no site, may,
+ * and openTrustedLinkIn the front end's own.  WHERE "window" is a window
+ * of its own, and else params.inBackground says whether it is in front.
+ */
+export function openLinksIn(window) {
+  const open = (url, where, params = {}) =>
+    window.WindowEventDispatcher.sendRequest("Emacs:OpenLink", {
+      uri: url,
+      where:
+        where == "window"
+          ? "window"
+          : params.inBackground
+            ? "background"
+            : "foreground",
+    });
+  window.openWebLinkIn = (url, where, params = {}) => {
+    try {
+      Services.scriptSecurityManager.checkLoadURIStrWithPrincipal(
+        params.triggeringPrincipal ??
+          Services.scriptSecurityManager.createNullPrincipal({}),
+        url,
+        Ci.nsIScriptSecurityManager.DISALLOW_INHERIT_PRINCIPAL
+      );
+    } catch (e) {
+      return;
+    }
+    open(url, where, params);
+  };
+  window.openTrustedLinkIn = open;
+}
+
 export class EmacsLinkParent extends JSWindowActorParent {
   receiveMessage({ data }) {
     // The dispatcher of the session's window speaks for it.

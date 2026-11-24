@@ -52,6 +52,7 @@ ChromeUtils.defineESModuleGetters(lazy, {
   EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
   ExtensionParent: "resource://gre/modules/ExtensionParent.sys.mjs",
   NetUtil: "resource://gre/modules/NetUtil.sys.mjs",
+  openLinksIn: "resource://gre/modules/EmacsLink.sys.mjs",
 });
 
 const VIEW_URL = "chrome://geckoview/content/geckoview.xhtml";
@@ -426,6 +427,8 @@ export class EmacsHostChannel {
         window.addEventListener(
           "load",
           () => {
+            // For the links of the DevTools.
+            lazy.openLinksIn(window);
             const held = this.#held.get(name);
             this.#held.delete(name);
             held.forEach(early => this.#fromHost(early));
