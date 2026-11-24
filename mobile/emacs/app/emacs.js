@@ -35,6 +35,12 @@ pref("toolkit.telemetry.unified", false);
 pref("browser.dom.window.dump.enabled", true);
 pref("devtools.console.stdout.chrome", true);
 
+// Remote debugging is a setting of the runtime that Emacs turns on, as
+// GeckoView's are, and each connection is asked about; builds that are
+// not official have it on, and allow connections unasked.
+pref("devtools.debugger.remote-enabled", false);
+pref("devtools.debugger.prompt-connection", true);
+
 // The account, as on the desktop: signing in is a page of the account
 // server, which hands the outcome over through a WebChannel.
 pref("identity.fxaccounts.enabled", true);
