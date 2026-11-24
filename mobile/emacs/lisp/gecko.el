@@ -1482,6 +1482,38 @@ WHERE is `background' or what `gecko--display-action' takes."
              (if (eq (gethash "on" data) t)
                  (when (memq evil-state '(motion normal)) (evil-visual-state))
                (when (evil-visual-state-p) (evil-exit-visual-state)))))
+;; The link the pointer is over, or that has the keyboard focus, which
+;; Firefox shows at the foot of the window, shows in the echo area as
+;; help does without Tooltip mode; the tooltip of what the pointer is over
+;; shows as help does.
+(defvar gecko--link-message nil
+  "The link the echo area shows, and the message it covers.")
+
+(defun gecko--show-link (url)
+  "Show URL in the echo area as help, or take it away if nil.
+The message it covers comes back, unless another has come since."
+  (let ((message-log-max nil)
+        (ours (and gecko--link-message
+                   (equal (current-message) (car gecko--link-message)))))
+    (if (and url (not (window-minibuffer-p)) (not cursor-in-echo-area))
+        (progn (setq gecko--link-message
+                     (cons url (if ours
+                                   (cdr gecko--link-message)
+                                 (current-message))))
+               (message "%s" url))
+      (when ours
+        (message (and (cdr gecko--link-message) "%s")
+                 (cdr gecko--link-message)))
+      (setq gecko--link-message nil))))
+
+(gecko--on "Emacs:OverLink"
+           (lambda (_event data _message)
+             (let ((url (gethash "url" data)))
+               (gecko--show-link (unless (string-empty-p url) url)))))
+(gecko--on "Emacs:Tooltip"
+           (lambda (_event data _message)
+             (when show-help-function
+               (funcall show-help-function (gethash "text" data)))))
 (gecko--on "GeckoView:DOMWindowClose"
            (lambda (&rest _) (kill-buffer)))
 ;; A page comes to the front when its notification is clicked; what else

@@ -424,6 +424,33 @@ export class EmacsHostChannel {
             this.#send({ t: "event", d: name, e: "Emacs:Zoom", data: { larger } })
           );
         }
+        // The link the pointer is over, or that has the keyboard focus, and
+        // the tooltip of what the pointer is over, which Firefox's window
+        // shows.
+        window.docShell.treeOwner
+          .QueryInterface(Ci.nsIInterfaceRequestor)
+          .getInterface(Ci.nsIAppWindow).XULBrowserWindow = {
+          QueryInterface: ChromeUtils.generateQI(["nsIXULBrowserWindow"]),
+          setOverLink: url =>
+            this.#send({
+              t: "event",
+              d: name,
+              e: "Emacs:OverLink",
+              // As Firefox shows it, its bidirectional formatting escaped.
+              data: {
+                url: Services.textToSubURI
+                  .unEscapeURIForUI(url)
+                  .replace(
+                    /[؜‎‏‪-‮⁦-⁩]/g,
+                    encodeURIComponent
+                  ),
+              },
+            }),
+          showTooltip: (x, y, text) =>
+            this.#send({ t: "event", d: name, e: "Emacs:Tooltip", data: { text } }),
+          hideTooltip: () =>
+            this.#send({ t: "event", d: name, e: "Emacs:Tooltip", data: {} }),
+        };
         window.addEventListener(
           "load",
           () => {
