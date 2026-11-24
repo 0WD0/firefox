@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>Wombat field notes</title>
+<style>
+  body { margin: 0; font: 20px sans-serif; }
+  body > * { position: absolute; left: 20px; margin: 0; }
+  #link { top: 20px; }
+  img { top: 80px; width: 100px; height: 60px; }
+  #text { top: 170px; }
+  input { top: 230px; width: 200px; height: 30px; font: inherit; }
+</style>
+<a id="link" href="menu-test.html?burrow">Burrows</a>
+<img src="history-test.png" alt="A wombat">
+<p id="text">Wombats are marsupials.</p>
+<input value="Bare-nosed">
+<script>
+  // The page a link of it opens says where it came from.
+  if (location.search == "?burrow") {
+    document.title = "Burrow from " + document.referrer;
+  }
+  getSelection().selectAllChildren(document.getElementById("text"));
+</script>

@@ -30,6 +30,7 @@ TESTS = {
     "code": {},
     "commands": {"http": True},
     "devtools": {"http": True},
+    "menu": {"http": True},
     "download": {"http": True},
     "embark": {"page": "history-test.html", "http": True},
     "history": {"http": True},

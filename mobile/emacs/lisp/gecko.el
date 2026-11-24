@@ -77,6 +77,7 @@
 ;; - gecko-downloads.el: downloads;
 ;; - gecko-zoom.el: the zoom of pages;
 ;; - gecko-devtools.el: Firefox's DevTools;
+;; - gecko-menu.el: the context menu of a page;
 ;; - gecko-history.el: the list of the history, with Appkit, for which
 ;;   gecko-app.el has Gecko as an App of Appkit's.
 ;;
@@ -94,6 +95,7 @@
 (require 'cl-lib)
 (require 'dnd)
 (require 'subr-x)
+(require 'url-util)
 (require 'evil)
 
 (declare-function appkit-bindings-define "appkit-bindings" (keymap-symbol context &rest actions))
@@ -1024,6 +1026,17 @@ WHERE is what `gecko--display-action' takes."
   (interactive (list (gecko--read-url "Browse in the background: ")))
   (gecko--new-page 'background nil `((uri . ,url) (flags . 0))))
 
+(defcustom gecko-search-url "https://duckduckgo.com/?q=%s"
+  "The address of a search of the web, with %s where the text goes.
+Gecko has no search engines of its own here; this is Emacs's choice, as
+`eww-search-prefix' is."
+  :type 'string)
+
+(defun gecko-search (text)
+  "Search the web for TEXT, with `gecko-search-url', in a new page."
+  (interactive (list (read-string "Search for: ")))
+  (gecko--show (format gecko-search-url (url-hexify-string text)) 'foreground))
+
 (defun gecko--place-title (url)
   "Return the title of the place at URL, as last offered or as a page has it."
   (or (seq-find #'stringp
@@ -1451,12 +1464,17 @@ MESSAGE is the whole message."
                               (gethash "newSessionId" data) nil (current-buffer)
                               (gethash "uri" data))
              (gecko--reply message t)))
+(defun gecko--open-link (url where)
+  "Open URL, a link of the page, in a new page WHERE, as the page would.
+WHERE is `background' or what `gecko--display-action' takes."
+  (gecko--new-page where nil `((uri . ,url) (flags . 0)
+                               (referrerSessionId . ,gecko--id))
+                   (current-buffer) url))
+
 (gecko--on "Emacs:OpenLink"
            (lambda (_event data _message)
-             (gecko--new-page (intern (gethash "where" data)) nil
-                              `((uri . ,(gethash "uri" data)) (flags . 0)
-                                (referrerSessionId . ,gecko--id))
-                              (current-buffer) (gethash "uri" data))))
+             (gecko--open-link (gethash "uri" data)
+                               (intern (gethash "where" data)))))
 ;; Text the mouse selected is a selection as any other, and a click that
 ;; drops it ends visual state.
 (gecko--on "Emacs:Selection"
@@ -1664,6 +1682,7 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-downloads)
 (require 'gecko-zoom)
 (require 'gecko-devtools)
+(require 'gecko-menu)
 (with-eval-after-load 'embark
   (require 'gecko-embark))
 ;; The lists that are Appkit's.

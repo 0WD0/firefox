@@ -912,6 +912,38 @@ export class EmacsCommandParent extends JSWindowActorParent {
   ops = {
     // The browser's ID, by which about:devtools-toolbox finds the page.
     browserId: async () => this.browsingContext.top.browserId,
+    // Shows the element TARGET, a ContentDOMReference, in the inspector of
+    // the page's toolbox once that is open, as gDevTools.inspectNode does.
+    inspect: async ({ target }) => {
+      const { require } = ChromeUtils.importESModule(
+        "resource://devtools/shared/loader/Loader.sys.mjs"
+      );
+      const { gDevTools } = require("devtools/client/framework/devtools");
+      const { browserId } = this.browsingContext.top;
+      const ours = toolbox =>
+        toolbox.commands.descriptorFront.browserId == browserId;
+      const toolbox =
+        gDevTools.getToolboxes().find(ours) ??
+        (await new Promise(resolve => {
+          const ready = opened => {
+            if (ours(opened)) {
+              gDevTools.off("toolbox-ready", ready);
+              resolve(opened);
+            }
+          };
+          gDevTools.on("toolbox-ready", ready);
+        }));
+      const inspector = await toolbox.selectTool("inspector");
+      const node =
+        await inspector.inspectorFront.getNodeActorFromContentDomReference(
+          target
+        );
+      if (node) {
+        await inspector.selection.setNodeFront(node, {
+          reason: "browser-context-menu",
+        });
+      }
+    },
     // The saved logins that go with the field used last, without their
     // passwords.
     logins: async () => {
