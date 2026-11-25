@@ -199,9 +199,12 @@ count of failures before the step."
   (gecko--on "GeckoView:PageStop" #'gecko-test--loaded))
 
 (defun gecko-test--loaded (&rest _)
-  "Begin the steps, if this is the first page having loaded."
+  "Begin the steps, if this is the first page having loaded.
+The about:blank that GeckoView says every session loads first is not it:
+the test's page may still be on its way."
   (when (and (zerop gecko-test--step) (not gecko-test--running)
-             (eq (current-buffer) (gecko-test-buffer)))
+             (eq (current-buffer) (gecko-test-buffer))
+             (not (equal gecko--url "about:blank")))
     (setq gecko-test--running t)
     ;; Its script has yet to say how the page is.
     (run-with-timer 0.2 nil #'gecko-test--next)))
