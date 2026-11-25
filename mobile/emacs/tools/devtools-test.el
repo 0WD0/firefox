@@ -215,6 +215,41 @@ w.menu.openPopup(w.browser, 'overlap', 40, 40);"
     (((stringp (alist-get 'consoleActor
                           (alist-get 'process (devtools-test--answer nil))))
       . t)))
+   ;; The toolbox debugs a page of this process, and has what only works
+   ;; there, such as the performance panel, but not what needs a tab of
+   ;; the desktop's, such as responsive design mode.
+   ((devtools-test--evaluate
+     "{ const { require } = ChromeUtils.importESModule('resource://devtools/shared/loader/Loader.sys.mjs');
+const t = require('devtools/client/framework/devtools').gDevTools.getToolboxes()[0];
+const d = t.commands.descriptorFront;
+[d.isLocalTab, d.localTab,
+ require('devtools/client/definitions').Tools.performance.isToolSupported(t),
+ t.toolbarButtons.find(b => b.id == 'command-button-responsive')?.isVisible ?? false]
+.join() }")
+    (((alist-get 'result (devtools-test--answer "evaluationResult"))
+      . "true,,true,false")))
+   ;; The profiler opens its front end, which it hands the profile, as a
+   ;; page, and has its browser.
+   ((devtools-test--evaluate
+     (format "const { require } = ChromeUtils.importESModule('resource://devtools/shared/loader/Loader.sys.mjs');
+Services.prefs.setStringPref('devtools.performance.recording.ui-base-url', '%s');
+Services.prefs.setStringPref('devtools.performance.recording.ui-base-url-path', '/devtools-test.html?profiler');
+require('devtools/client/performance-new/shared/browser').openProfilerTab({})
+.then(b => Services.prefs.setStringPref('test.profiler-page', b.localName + ' ' + b.ownerDocument.defaultView.name));"
+             (replace-regexp-in-string "\\`\\([a-z]+://[^/]+\\).*" "\\1"
+                                       (gecko-test-local 'gecko--url))))
+    (((devtools-test--opened "?profiler") . t))
+    :settle 1)
+   ((devtools-test--evaluate "Services.prefs.getStringPref('test.profiler-page', '')")
+    (((equal (alist-get 'result (devtools-test--answer "evaluationResult"))
+             (concat "browser "
+                     (buffer-local-value
+                      'gecko--id
+                      (seq-find (lambda (page)
+                                  (string-suffix-p "?profiler"
+                                                   (buffer-local-value 'gecko--url page)))
+                                (hash-table-values gecko--pages)))))
+      . t)))
    ((devtools-test--evaluate
      (format "const w = Services.wm.getMostRecentWindow(null);
 w.openTrustedLinkIn('%s?trusted', 'tab');
