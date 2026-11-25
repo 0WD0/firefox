@@ -1465,7 +1465,7 @@ export class StyleEditorUI extends EventEmitter {
         if (rule.type == "media" && !rule.matches) {
           cond.classList.add("media-condition-unmatched");
         }
-        if (this.#commands.descriptorFront.isLocalTab) {
+        if (this.#commands.descriptorFront.localTab) {
           this.#setConditionContents(cond, rule.conditionText, rule.type);
         } else {
           cond.textContent = rule.conditionText;

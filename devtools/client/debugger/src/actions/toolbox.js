@@ -48,8 +48,8 @@ export function unHighlightDomElement(grip) {
   };
 }
 
-export function isLocalTab() {
+export function canLaunchResponsiveMode() {
   return ({ panel }) => {
-    return panel.toolbox.commands.descriptorFront.isLocalTab;
+    return !!panel.toolbox.commands.descriptorFront.localTab;
   };
 }

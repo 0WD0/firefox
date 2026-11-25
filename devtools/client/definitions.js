@@ -574,7 +574,7 @@ exports.ToolboxButtons = [
       "toolbox.buttons.responsive",
       osString == "Darwin" ? "Cmd+Opt+M" : "Ctrl+Shift+M"
     ),
-    isToolSupported: toolbox => toolbox.commands.descriptorFront.isLocalTab,
+    isToolSupported: toolbox => !!toolbox.commands.descriptorFront.localTab,
     onClick(event, toolbox) {
       const { localTab } = toolbox.commands.descriptorFront;
       const browserWindow = localTab.ownerDocument.defaultView;
