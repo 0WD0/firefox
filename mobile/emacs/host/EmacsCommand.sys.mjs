@@ -798,10 +798,14 @@ export class EmacsCommandChild extends JSWindowActorChild {
         ? point(current.startContainer, current.startOffset)
         : point(current.endContainer, current.endOffset);
     }
-    // Around the end and on from the other one.
+    // nsIFind takes its points in document order whichever way it goes, and
+    // backward starts from the later one.  Around the end and on from the
+    // other one.
+    const before = [start, from];
+    const after = [from, end];
+    const [near, far] = backward ? [before, after] : [after, before];
     const found =
-      finder.Find(text, whole, from, backward ? start : end) ??
-      finder.Find(text, whole, backward ? end : start, from);
+      finder.Find(text, whole, ...near) ?? finder.Find(text, whole, ...far);
     if (!found) {
       return false;
     }

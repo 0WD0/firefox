@@ -144,6 +144,16 @@
     ((gecko-test-feed ?/ ?b ?e ?t ?a 'return)
      (((gecko-test-page "selection") . "beta")
       ((gecko-test-local 'gecko--search) . ("beta" . nil))))
+    ;; The next search starts after it; N goes back, around the start to
+    ;; "tau" far below, and n around the end to the top again.
+    ((gecko-test-feed ?/ ?t ?a 'return)
+     (((gecko-test-page "selection") . "ta") ((gecko-test-page "scroll") . 0)))
+    ((gecko-test-feed ?N ?N)
+     (((> (gecko-test-page "scroll") 1000) . t)))
+    ((gecko-test-feed ?n)
+     (((< (gecko-test-page "scroll") 1000) . t)))
+    ((gecko-test-feed ?/ ?b ?e ?t ?a 'return ?g ?g)
+     (((gecko-test-page "selection") . "beta") ((gecko-test-page "scroll") . 0)))
     ;; Visual state extends the page's selection, and yanking copies it.
     ((gecko-test-feed ?v ?e)
      (((input-test--state) . visual)
