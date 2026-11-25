@@ -171,6 +171,11 @@ loader.lazyRequireGetter(
 );
 loader.lazyRequireGetter(
   this,
+  "EmbedderResponsive",
+  "resource://devtools/client/responsive/embedder.js"
+);
+loader.lazyRequireGetter(
+  this,
   "DevToolsUtils",
   "resource://devtools/shared/DevToolsUtils.js"
 );
@@ -2371,6 +2376,17 @@ class Toolbox extends EventEmitter {
   }
 
   /**
+   * Whether the responsive mode is there for the tab: the desktop's for a
+   * tabbrowser tab, or else the embedder's.
+   */
+  get canLaunchResponsiveMode() {
+    return (
+      !!this.commands.descriptorFront.localTab ||
+      EmbedderResponsive.isSupported(this)
+    );
+  }
+
+  /**
    * Launches the responsive mode with a specific width or height.
    *
    * @param  {object} options
@@ -2378,6 +2394,10 @@ class Toolbox extends EventEmitter {
    */
   async launchResponsiveMode(options = {}) {
     const tab = this.commands.descriptorFront.localTab;
+    if (!tab) {
+      EmbedderResponsive.request(this, options);
+      return;
+    }
     const win = tab.ownerDocument.defaultView;
 
     await ResponsiveUIManager.openIfNeeded(win, tab, {

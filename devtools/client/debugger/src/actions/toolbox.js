@@ -50,6 +50,6 @@ export function unHighlightDomElement(grip) {
 
 export function canLaunchResponsiveMode() {
   return ({ panel }) => {
-    return !!panel.toolbox.commands.descriptorFront.localTab;
+    return panel.toolbox.canLaunchResponsiveMode;
   };
 }
