@@ -948,6 +948,36 @@ export class EmacsCommandParent extends JSWindowActorParent {
         });
       }
     },
+    // Emulates a device as the desktop's responsive design mode does, which
+    // sets the same in the DevTools' target configuration: with ON, the
+    // page's browser is in its pane, of DPPX device pixels to the CSS pixel
+    // (0 for the screen's), with TOUCH a touchscreen, turned to ORIENTATION
+    // by ANGLE.  The host sizes the page and its user agent.
+    responsive: async ({ on, dppx, touch, orientation, angle }) => {
+      const browser = this.browsingContext.top.embedderElement;
+      const context = browser.browsingContext;
+      if (on) {
+        browser.enterResponsiveMode();
+      }
+      context.overrideDPPX = on ? dppx : 0;
+      context.touchEventsOverride = on && touch ? "enabled" : "none";
+      context.setRDMPaneMaxTouchPoints(on && touch ? 1 : 0);
+      if (on) {
+        context.setOrientationOverride(orientation, angle);
+      } else {
+        context.resetOrientationOverride();
+        browser.leaveResponsiveMode();
+      }
+      Services.obs.notifyObservers(browser, "devtools-responsive-change");
+    },
+    // The devices of the DevTools' catalog, by type.
+    devices: async () => {
+      const { require } = ChromeUtils.importESModule(
+        "resource://devtools/shared/loader/Loader.sys.mjs"
+      );
+      const devices = await require("devtools/client/shared/devices").getDevices();
+      return Object.fromEntries(devices);
+    },
     // The saved logins that go with the field used last, without their
     // passwords.
     logins: async () => {

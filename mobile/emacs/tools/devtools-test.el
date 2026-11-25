@@ -216,8 +216,8 @@ w.menu.openPopup(w.browser, 'overlap', 40, 40);"
                           (alist-get 'process (devtools-test--answer nil))))
       . t)))
    ;; The toolbox debugs a page of this process, and has what only works
-   ;; there, such as the performance panel, but not what needs a tab of
-   ;; the desktop's, such as responsive design mode.
+   ;; there, such as the performance panel, and the host's responsive
+   ;; design mode for that of the desktop's.
    ((devtools-test--evaluate
      "{ const { require } = ChromeUtils.importESModule('resource://devtools/shared/loader/Loader.sys.mjs');
 const t = require('devtools/client/framework/devtools').gDevTools.getToolboxes()[0];
@@ -227,7 +227,25 @@ const d = t.commands.descriptorFront;
  t.toolbarButtons.find(b => b.id == 'command-button-responsive')?.isVisible ?? false]
 .join() }")
     (((alist-get 'result (devtools-test--answer "evaluationResult"))
-      . "true,,true,false")))
+      . "true,,true,true")))
+   ;; Its links on the sizes of media queries have the page at that size,
+   ;; and its button says so.
+   ((devtools-test--evaluate
+     "{ const { require } = ChromeUtils.importESModule('resource://devtools/shared/loader/Loader.sys.mjs');
+require('devtools/client/framework/devtools').gDevTools.getToolboxes()[0]
+.launchResponsiveMode({ width: 360 }); }")
+    (((car (gecko-test-local 'gecko--emulated-size)) . 360)))
+   ((devtools-test--evaluate
+     "{ const { require } = ChromeUtils.importESModule('resource://devtools/shared/loader/Loader.sys.mjs');
+String(require('devtools/client/framework/devtools').gDevTools.getToolboxes()[0]
+.toolbarButtons.find(b => b.id == 'command-button-responsive').isChecked); }")
+    (((alist-get 'result (devtools-test--answer "evaluationResult")) . "true")))
+   ;; The button turns it off.
+   ((devtools-test--evaluate
+     "{ const { require } = ChromeUtils.importESModule('resource://devtools/shared/loader/Loader.sys.mjs');
+const t = require('devtools/client/framework/devtools').gDevTools.getToolboxes()[0];
+t.toolbarButtons.find(b => b.id == 'command-button-responsive').onClick(null, t); }")
+    (((gecko-test-local 'gecko--emulated-size) . nil)))
    ;; The profiler opens its front end, which it hands the profile, as a
    ;; page, and has its browser.
    ((devtools-test--evaluate

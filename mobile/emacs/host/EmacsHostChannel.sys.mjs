@@ -118,6 +118,16 @@ export class EmacsHostChannel {
         Services.tm.dispatchToMainThread(() => this.#copied());
       }
     }, "headless-clipboard-set");
+    // The DevTools' responsive design mode is the host's, for a page's
+    // browser: see devtools/client/responsive/embedder.js.
+    Services.obs.addObserver(
+      (browser, _topic, size) =>
+        browser.ownerDocument.defaultView.WindowEventDispatcher.sendRequest(
+          "Emacs:Responsive",
+          size ? JSON.parse(size) : { toggle: true }
+        ),
+      "devtools-responsive-request"
+    );
     // GeckoView's part in extensions loads with the embedder's first
     // request about them, but a page of addons.mozilla.org installs one
     // without any, and then waits for the browser to have told the user.

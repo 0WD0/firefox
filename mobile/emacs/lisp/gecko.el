@@ -77,6 +77,7 @@
 ;; - gecko-downloads.el: downloads;
 ;; - gecko-zoom.el: the zoom of pages;
 ;; - gecko-devtools.el: Firefox's DevTools;
+;; - gecko-responsive.el: pages as on other devices;
 ;; - gecko-menu.el: the context menu of a page;
 ;; - gecko-history.el: the list of the history, with Appkit, for which
 ;;   gecko-app.el has Gecko as an App of Appkit's.
@@ -156,7 +157,11 @@ a field, of the field's page.")
   "In the copy of a field, the page whose field it is.")
 (defvar-local gecko--session-settings nil
   "The settings of the page's session besides `gecko-settings', an alist.")
-(defvar-local gecko--size nil "The session's size as (WIDTH . HEIGHT).")
+(defvar-local gecko--size nil
+  "The session's size and the size it shows at, two (WIDTH . HEIGHT), and
+how far in from the left of the window it shows.")
+(defvar-local gecko--emulated-size nil
+  "The size of the device the page emulates as (WIDTH . HEIGHT), or nil.")
 (defvar-local gecko--active nil
   "Whether the session draws, as a window shows it; `unknown' at first.")
 (defvar-local gecko--caret '(nil)
@@ -221,21 +226,33 @@ view last had there."
               ((and gecko--asleep (gecko--window)) (gecko--wake)))))))
 
 (defun gecko--place-page (focused)
-  "Fit the page to its window, and give it the keyboard if FOCUSED."
-  (let ((size (gecko--window-size)))
-    (pcase size
-      ((and `(,width . ,height) (guard (not (equal size gecko--size))))
-       (setq gecko--size size)
-       ;; The view is the buffer's one character; redisplay puts it where
-       ;; that is.
-       (with-silent-modifications
-         (put-text-property (point-min) (point-max) 'display
-                            `(xwidget :view ,gecko--view
-                                      :width ,width :height ,height)))
-       (gecko--send `((t . "resize") (id . ,gecko--id)
-                           (width . ,width) (height . ,height)))))
-    (unless (eq (and size t) gecko--active)
-      (setq gecko--active (and size t))
+  "Fit the page to its window, and give it the keyboard if FOCUSED.
+A page that emulates a device is as large as that, and shows shrunk to
+fit the window if it is larger, at the window's top in the middle."
+  (let* ((window (gecko--window-size))
+         (size (and window (or gecko--emulated-size window)))
+         (scale (and size (min 1.0 (/ (float (car window)) (car size))
+                               (/ (float (cdr window)) (cdr size)))))
+         (shown (and size (cons (max 1 (floor (* scale (car size))))
+                                (max 1 (floor (* scale (cdr size)))))))
+         (left (and size (/ (- (car window) (car shown)) 2)))
+         (placed (list size shown left)))
+    (when (and size (not (equal placed gecko--size)))
+      (unless (equal size (car gecko--size))
+        (gecko--send `((t . "resize") (id . ,gecko--id)
+                       (width . ,(car size)) (height . ,(cdr size)))))
+      (setq gecko--size placed)
+      ;; The view is the buffer's one character; redisplay puts it where
+      ;; that is.  Emacs scales its pictures, and what the pointer does on
+      ;; them, to the size it shows at.
+      (with-silent-modifications
+        (put-text-property (point-min) (point-max) 'display
+                           `(xwidget :view ,gecko--view
+                                     :width ,(car shown) :height ,(cdr shown)))
+        (put-text-property (point-min) (point-max) 'line-prefix
+                           (and (> left 0) `(space :width (,left))))))
+    (unless (eq (and window t) gecko--active)
+      (setq gecko--active (and window t))
       (gecko--event "GeckoView:SetActive"
                          `((active . ,(gecko--bool gecko--active))))))
   (unless (eq focused gecko--focused)
@@ -313,14 +330,15 @@ That is before Emacs dropped a shift it had no binding for, say."
 See EmacsCommand.sys.mjs for the operations."
   (gecko--send `((t . "page") (id . ,gecko--id) (op . ,op) ,@fields)))
 
-(defun gecko--query (op &optional fields)
-  "Carry out the operation OP in the page and return its answer."
+(defun gecko--query (op &optional fields timeout)
+  "Carry out the operation OP in the page and return its answer.
+It waits TIMEOUT seconds for that, by default 2."
   (let (answered answer)
     (puthash (cl-incf gecko--last-callback)
              (lambda (data _ok) (setq answered t answer data))
              gecko--callbacks)
     (gecko--page op `((cb . ,gecko--last-callback) ,@fields))
-    (with-timeout (2 (error "The page did not answer %s" op))
+    (with-timeout ((or timeout 2) (error "The page did not answer %s" op))
       (while (not answered)
         (accept-process-output gecko--connection 0.05)))
     (if (eq answer :false) nil answer)))
@@ -1717,6 +1735,7 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-downloads)
 (require 'gecko-zoom)
 (require 'gecko-devtools)
+(require 'gecko-responsive)
 (require 'gecko-menu)
 (with-eval-after-load 'embark
   (require 'gecko-embark))

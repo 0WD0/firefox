@@ -38,6 +38,7 @@ TESTS = {
     "input": {},
     "login": {"http": True},
     "pages": {},
+    "responsive": {},
     "permission": {"http": True},
     "picture": {},
     "prompt": {},
