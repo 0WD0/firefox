@@ -25,12 +25,14 @@
 
 (defun zoom-test--field ()
   "Return how wide the copy of the field is, and how large its text is
-for that of the page's frame, in percent to ten: Emacs takes the size of
-the font it finds."
+for that of the page's frame, in percent to ten."
   (and (frame-live-p gecko--field-frame) (frame-visible-p gecko--field-frame)
        (list (frame-pixel-width gecko--field-frame)
-             (* 10 (round (* 10 (face-attribute 'default :height
-                                                 gecko--field-frame))
+             (* 10 (round (* 10 (plist-get
+                                 (car (last (buffer-local-value
+                                             'gecko--field-look
+                                             (gecko--field-buffer))))
+                                 :height))
                           (face-attribute 'default :height
                                           (frame-parent gecko--field-frame)))))))
 
