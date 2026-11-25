@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{}</title>
+<style>html, body { margin: 0; height: 100% }</style>
+<p>What the page takes the device for, and where it was clicked last.</p>
+<script>
+  let click = null;
+  addEventListener("click", event => (click = [event.clientX, event.clientY]));
+  const say = () => {
+    const title = JSON.stringify({
+      size: [innerWidth, innerHeight],
+      ratio: Math.round(devicePixelRatio * 100),
+      narrow: matchMedia("(max-width: 500px)").matches,
+      points: navigator.maxTouchPoints,
+      touch: "ontouchstart" in window,
+      agent: navigator.userAgent,
+      orientation: [screen.orientation.type, screen.orientation.angle],
+      click,
+    });
+    if (document.title != title) {
+      document.title = title;
+    }
+  };
+  say();
+  setInterval(say, 50);
+</script>

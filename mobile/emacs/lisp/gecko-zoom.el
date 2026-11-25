@@ -63,7 +63,8 @@ Otherwise each page has its own, while it is open."
           (unless (= zoom gecko-zoom-default)
             (format " %d%%" (round (* 100 zoom)))))
     (force-mode-line-update)
-    (unless gecko--asleep
+    ;; A page that emulates a device has that's zoom, as in Firefox.
+    (unless (or gecko--asleep gecko--emulated-size)
       (gecko--send `((t . "zoom") (id . ,gecko--id) (zoom . ,zoom)
                      (text . ,(gecko--bool gecko-zoom-text-only)))))))
 

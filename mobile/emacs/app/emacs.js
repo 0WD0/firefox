@@ -40,6 +40,8 @@ pref("devtools.console.stdout.chrome", true);
 // not official have it on, and allow connections unasked.
 pref("devtools.debugger.remote-enabled", false);
 pref("devtools.debugger.prompt-connection", true);
+// The DevTools ask the host for responsive design mode.
+pref("devtools.responsive.embedder.enabled", true);
 
 // The account, as on the desktop: signing in is a page of the account
 // server, which hands the outcome over through a WebChannel.
