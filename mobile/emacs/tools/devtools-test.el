@@ -154,12 +154,6 @@ w.menu.openPopup(w.browser, 'overlap', 40, 40);"
   "Return what the menu heard when last asked, and ask again."
   (devtools-test--ask "w.heard.join()"))
 
-(defun devtools-test--pixel (x y)
-  "Return the colour at X, Y of the page."
-  (pcase-let ((`(,left ,top . ,_)
-               (window-body-pixel-edges (get-buffer-window (gecko-test-buffer)))))
-    (gecko-test-pixel (+ left x) (+ top y))))
-
 (gecko-test-run
  '(;; The page's toolbox is a page beside it, which comes again.
    ((gecko-devtools)
@@ -288,10 +282,10 @@ w.openWebLinkIn('data:text/html,inherits', 'tab');"
      ;; Its item is as high as its label.
      ((devtools-test--ask "w.menu.firstChild.getBoundingClientRect().height > 10")
       . t)
-     ((devtools-test--pixel 180 55) . (0 255 0))))
+     ((gecko-test-page-pixel 180 55) . (0 255 0))))
    ((gecko-test-click 180 55)
     (((devtools-test--heard) . "popupshown,command,popuphidden")
-     ((equal (devtools-test--pixel 180 55) '(0 255 0)) . nil)))
+     ((equal (gecko-test-page-pixel 180 55) '(0 255 0)) . nil)))
    ;; A click outside it closes it, and so does a window that shows
    ;; something else.
    ((devtools-test--window devtools-test--open-menu)

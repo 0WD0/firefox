@@ -76,13 +76,19 @@ Arrays are lists, and false is `:false'."
   (apply #'call-process "wlrctl" nil nil nil
          (mapcar (lambda (argument) (format "%s" argument)) arguments)))
 
+(defun gecko-test-origin (&optional page)
+  "Return (LEFT TOP) of the window that shows PAGE live, in its frame.
+PAGE is the first page by default; the frame need not be the selected
+one, which a menu or a tooltip may be."
+  (seq-take (window-body-pixel-edges
+             (with-current-buffer (or page (gecko-test-buffer))
+               (gecko--window)))
+            2))
+
 (defun gecko-test-move (x y &optional page)
   "Put the pointer at X, Y of PAGE, the first page by default.
 The Emacs frame is taken to be in the corner of the output."
-  (pcase-let ((`(,left ,top . ,_)
-               (window-body-pixel-edges
-                (with-current-buffer (or page (gecko-test-buffer))
-                  (gecko--window)))))
+  (pcase-let ((`(,left ,top) (gecko-test-origin page)))
     (gecko-test-wlrctl 'pointer 'move -10000 -10000)
     (gecko-test-wlrctl 'pointer 'move (+ left x) (+ top y))))
 
@@ -114,6 +120,11 @@ The Emacs frame is taken to be in the corner of the output."
                     "-t" "ppm" "-"))
     ;; The picture's one pixel ends it.
     (append (buffer-substring (- (point-max) 3) (point-max)) nil)))
+
+(defun gecko-test-page-pixel (x y &optional page)
+  "Return the colour the screen shows at X, Y of PAGE, the first by default."
+  (pcase-let ((`(,left ,top) (gecko-test-origin page)))
+    (gecko-test-pixel (+ left x) (+ top y))))
 
 ;;;; The steps
 
