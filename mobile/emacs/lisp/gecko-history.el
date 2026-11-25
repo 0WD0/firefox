@@ -105,7 +105,9 @@ listed, and `again' for the ones listed as they are now."
 
 (defun gecko-history--update (_context model message)
   (let ((loading (eq (plist-get model :status) 'loading))
-        (quiet (appkit-next :model model :render appkit-render-none)))
+        (quiet (appkit-next
+                :model model
+                :render appkit-render-none)))
     (pcase message
       (`(ask ,phase)
        (if (and (eq phase 'older)
@@ -123,16 +125,17 @@ listed, and `again' for the ones listed as they are now."
                                 visits))))
            (if (and (plist-get model :stale) (plist-get model :shown))
                (gecko-history--ask next 'again)
-             (appkit-next :model next
-                          :render (appkit-projection-change-create
-                                   :full-p t))))))
+             (appkit-next
+              :model next
+              :render (appkit-projection-change-create :full-p t))))))
       (`(failed ,token ,reason)
        (if (not (eq token (plist-get model :token)))
            quiet
-         (appkit-next :model (gecko-history--with
-                              model :status 'failed :token nil
-                              :error (format "%s" reason))
-                      :render (appkit-projection-change-create :full-p t))))
+         (appkit-next
+          :model (gecko-history--with
+                  model :status 'failed :token nil
+                  :error (format "%s" reason))
+          :render (appkit-projection-change-create :full-p t))))
       (`(search ,text)
        (gecko-history--ask
         (gecko-history--with model :text text :visits nil :after nil)
@@ -141,23 +144,27 @@ listed, and `again' for the ones listed as they are now."
       ('places-changed
        (if (and (plist-get model :shown) (not loading))
            (gecko-history--ask model 'again)
-         (appkit-next :model (gecko-history--with model :stale t)
-                      :render appkit-render-none)))
+         (appkit-next
+          :model (gecko-history--with model :stale t)
+          :render appkit-render-none)))
       (`(shown ,shown)
        (let ((next (gecko-history--with model :shown shown)))
          (if (and shown (plist-get model :stale) (not loading))
              (gecko-history--ask next 'again)
-           (appkit-next :model next :render appkit-render-none))))
+           (appkit-next
+            :model next
+            :render appkit-render-none))))
       ;; The lines of these pages show icons they no longer have.
       (`(icons-changed ,urls)
-       (appkit-next :model model
-                    :render (appkit-projection-change-create
-                             :keys (mapcar (lambda (url) (list 'icon url))
-                                           urls))))
+       (appkit-next
+        :model model
+        :render (appkit-projection-change-create :keys (mapcar (lambda (url) (list 'icon url))
+                                                               urls))))
       ;; What Gecko forgets it tells of as a change of the history.
       (`(forget ,event ,data)
        (appkit-next
-        :model model :render appkit-render-none
+        :model model
+        :render appkit-render-none
         :commands
         (list (appkit-command-start-effect
                (gecko-app-ask (list 'forget (make-symbol "forget")) event data
@@ -168,8 +175,9 @@ listed, and `again' for the ones listed as they are now."
        (message "Gecko forgot nothing: %s" reason)
        quiet)
       ((or 'redraw (pred appkit-projection-change-p))
-       (appkit-next :model model
-                    :render (appkit-projection-change-create :full-p t)))
+       (appkit-next
+        :model model
+        :render (appkit-projection-change-create :full-p t)))
       (_ (appkit-next-reject (format "Not a message for the history: %S"
                                      message))))))
 
@@ -197,8 +205,11 @@ table from their keys to their conses in ENTRIES.")
   "Return the demand for the icon of the page at URL, SIZE pixels high."
   (let ((key (list 'gecko-icon url size gecko-history--icon-changes)))
     (appkit-resource-demand-create
-     :key key :input (cons url size) :loader #'gecko-history--load-icon
-     :acquisition-identity key :sharing-policy 'app-private
+     :key key
+     :input (cons url size)
+     :loader #'gecko-history--load-icon
+     :acquisition-identity key
+     :sharing-policy 'app-private
      :cache-policy 'while-interested)))
 
 (defvar gecko-history--icons-asked nil
@@ -210,7 +221,9 @@ table from their keys to their conses in ENTRIES.")
     (run-at-time 0 nil #'gecko-history--load-icons))
   (push (list (car input) (cdr input) success failure)
         gecko-history--icons-asked)
-  (appkit-cancellation-create :kind 'logical :cancel #'ignore))
+  (appkit-cancellation-create
+   :kind 'logical
+   :cancel #'ignore))
 
 (defun gecko-history--load-icons ()
   "Ask Gecko for the icons asked for, those of a size at once.
@@ -257,22 +270,30 @@ kept their icons."
                            (appkit-directory-fold-expanded-p directory key t))))
         (setq last key)
         (push (appkit-directory-entry-create
-               :key key :role 'section :face 'bold
+               :key key
+               :role 'section
+               :face 'bold
                :label (if text
                           (format "Pages with “%s”" text)
                         (gecko-history--day-name day))
                :trailing (propertize (format "  %d" (length visits))
                                      'face 'shadow)
-               :foldable-p (not text) :fold-key key
-               :fold-default-expanded-p t :expanded-p (and expanded t)
+               :foldable-p (not text)
+               :fold-key key
+               :fold-default-expanded-p t
+               :expanded-p (and expanded t)
                :primary-action (and (not text) 'fold))
               entries)
         (when expanded
           (dolist (visit visits)
             (let ((url (plist-get visit :url)))
               (push (appkit-directory-entry-create
-                     :key (list 'visit day url) :role 'item
-                     :section-key key :indent 2 :item-p t :markable-p t
+                     :key (list 'visit day url)
+                     :role 'item
+                     :section-key key
+                     :indent 2
+                     :item-p t
+                     :markable-p t
                      :primary-action 'item
                      :payload
                      `(,@visit
@@ -284,22 +305,33 @@ kept their icons."
     (pcase (plist-get model :status)
       ('loading
        (push (appkit-directory-entry-create
-              :key '(status) :role 'note :face 'shadow :label "Loading…")
+              :key '(status)
+              :role 'note
+              :face 'shadow
+              :label "Loading…")
              entries))
       ('failed
        (push (appkit-directory-entry-create
-              :key '(status) :role 'note :face 'error
+              :key '(status)
+              :role 'note
+              :face 'error
               :label (plist-get model :error))
              entries))
       ((guard (not last))
        (push (appkit-directory-entry-create
-              :key '(status) :role 'note :face 'shadow
+              :key '(status)
+              :role 'note
+              :face 'shadow
               :label (if text "No page has that" "The history is empty"))
              entries))
       ((guard (and (not text) (> (plist-get model :after) 0)))
        (push (appkit-directory-entry-create
-              :key '(earlier) :role 'item :section-key last :item-p t
-              :face 'shadow :label "Earlier…"
+              :key '(earlier)
+              :role 'item
+              :section-key last
+              :item-p t
+              :face 'shadow
+              :label "Earlier…"
               :primary-action '(gecko-history-earlier))
              entries)))
     (nreverse entries)))
@@ -316,7 +348,8 @@ kept their icons."
                          (when (imagep icon)
                            (insert (propertize " " 'display icon))))
         :context (or (plist-get visit :title) url)
-        :context-open "" :context-close ""
+        :context-open ""
+        :context-close ""
         :preview (appkit-ui-one-line-preview-create :text url)
         :time when)
        :width (plist-get visit :width)
@@ -403,14 +436,16 @@ kept their icons."
    :subscriptions
    (lambda (_model)
      (list (appkit-subscription-create
-            :topic 'places :notify (lambda (_count) 'places-changed))
+            :topic 'places
+            :notify (lambda (_count) 'places-changed))
            (appkit-subscription-create
             :topic 'icons
             :notify (lambda (urls) (list 'icons-changed urls)))))
    :renderer-factory
    (lambda (_surface)
      (appkit-generated-renderer-create
-      :mount #'ignore :unmount #'ignore
+      :mount #'ignore
+      :unmount #'ignore
       :merge #'appkit-projection-change-merge
       :resource-request
       (lambda (keys) (appkit-projection-change-create :resources keys))
@@ -516,11 +551,11 @@ that day go."
   :parent appkit-directory-mode-map)
 
 (appkit-bindings-define 'gecko-history-mode-map 'read-only
-                        'refresh #'gecko-history-refresh
-                        'search #'gecko-history-search
-                        'delete #'gecko-history-forget
-                        'copy-link #'gecko-history-copy-url
-                        'history-older #'gecko-history-earlier)
+  'refresh #'gecko-history-refresh
+  'search #'gecko-history-search
+  'delete #'gecko-history-forget
+  'copy-link #'gecko-history-copy-url
+  'history-older #'gecko-history-earlier)
 (appkit-bindings-enable-evil 'gecko-history-mode-map)
 
 (define-derived-mode gecko-history-mode appkit-directory-mode "History"
@@ -575,8 +610,11 @@ that day go."
         (kill-buffer buffer))
       (gecko-history--watch
        (appkit-open-generated-surface
-        gecko-history--type :app app :identity 'history
-        :buffer-name "*gecko history*" :select t)))))
+        gecko-history--type
+        :app app
+        :identity 'history
+        :buffer-name "*gecko history*"
+        :select t)))))
 
 (provide 'gecko-history)
 

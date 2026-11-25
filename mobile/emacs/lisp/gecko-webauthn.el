@@ -94,8 +94,8 @@ this is, which may tell it from others; let it? " origin))
                           t :false))))
                 (quit nil)))))
       (gecko--send `((t . "reply") (cb . ,callback)
-                          (ok . ,(if answer t :false))
-                          (data . ,(if answer (car answer) :null)))))))
+                     (ok . ,(if answer t :false))
+                     (data . ,(if answer (car answer) :null)))))))
 
 (defun gecko--key-account (entities)
   "Ask which of ENTITIES, the accounts on a security key, to use.
@@ -128,7 +128,7 @@ Return its index."
   (unless gecko--key
     (user-error "No page waits for a security key"))
   (gecko--send `((t . "event") (d . "") (e . "Emacs:WebAuthn:Cancel")
-                      (data . ((tid . ,(car gecko--key)))))))
+                 (data . ((tid . ,(car gecko--key)))))))
 
 (provide 'gecko-webauthn)
 ;;; gecko-webauthn.el ends here

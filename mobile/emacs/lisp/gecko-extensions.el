@@ -81,7 +81,7 @@ DONE gets the answer if it succeeds; otherwise say why WHAT failed."
                         ((equal flags '("userDisabled")) "off")
                         (t (string-join (delete "userDisabled" flags) " ")))
                   (if (eq (gecko--extension "privateBrowsingAllowed"
-                                                  extension)
+                                            extension)
                           t)
                       "yes" "")
                   (gethash "webExtensionId" extension)))))
@@ -281,9 +281,9 @@ asks first whether to grant what the extension asks for."
    (list (progn
            (require 'ffap)
            (ffap-read-file-or-url
-          "Install extension from (file, URL or addons.mozilla.org page): "
-          (or (and (gecko--amo-page gecko--url) gecko--url)
-              (thing-at-point 'url))))))
+            "Install extension from (file, URL or addons.mozilla.org page): "
+            (or (and (gecko--amo-page gecko--url) gecko--url)
+                (thing-at-point 'url))))))
   (if-let* ((name (gecko--amo-page location)))
       (url-retrieve
        (format "https://addons.mozilla.org/api/v5/addons/addon/%s/"
@@ -337,7 +337,7 @@ asks first whether to grant what the extension asks for."
   "Let EXTENSION run in private sessions, or stop it from."
   (interactive (list (gecko--read-extension "In private sessions: ")))
   (let ((allowed (not (eq (gecko--extension "privateBrowsingAllowed"
-                                                 extension)
+                                            extension)
                           t)))
         (name (gecko--extension-name extension)))
     (gecko--extension-request
@@ -410,9 +410,9 @@ DATA is the event's, and CALLBACK Gecko's for the answer."
         (setq allow (condition-case nil
                         (let ((use-dialog-box nil))
                           (y-or-n-p (format (cond (install "Install %s? ")
-                                                (update "Update %s? ")
-                                                (t "Let %s do this? "))
-                                          name)))
+                                                  (update "Update %s? ")
+                                                  (t "Let %s do this? "))
+                                            name)))
                       (quit nil)))
       (when (window-live-p window)
         (quit-window t window)))

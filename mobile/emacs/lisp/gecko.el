@@ -186,12 +186,12 @@ Each takes the reply's data and whether it is a success.")
 (defun gecko--event (event data)
   "Send the page's session the GeckoView EVENT with DATA."
   (gecko--send `((t . "event") (d . ,(concat "view:" gecko--id))
-                      (e . ,event) (data . ,data))))
+                 (e . ,event) (data . ,data))))
 
 (defun gecko--reply (message data)
   "Answer Gecko's MESSAGE, which waits for it, with DATA."
   (gecko--send `((t . "reply") (cb . ,(gethash "cb" message)) (ok . t)
-                      (data . ,data))))
+                 (data . ,data))))
 
 ;;;; The view
 
@@ -254,14 +254,14 @@ fit the window if it is larger, at the window's top in the middle."
     (unless (eq (and window t) gecko--active)
       (setq gecko--active (and window t))
       (gecko--event "GeckoView:SetActive"
-                         `((active . ,(gecko--bool gecko--active))))))
+                    `((active . ,(gecko--bool gecko--active))))))
   (unless (eq focused gecko--focused)
     (setq gecko--focused focused)
     ;; The keyboard is no longer the page's when its window is not.
     (unless focused
       (gecko-leave-direct))
     (gecko--event "GeckoView:SetFocused"
-                       `((focused . ,(gecko--bool focused))))
+                  `((focused . ,(gecko--bool focused))))
     (when focused
       (gecko--send `((t . "focus") (id . ,gecko--id))))
     ;; The tab extensions act on when not told which is the page that had
@@ -272,7 +272,7 @@ fit the window if it is larger, at the window's top in the middle."
       (when (buffer-live-p gecko--tab)
         (with-current-buffer gecko--tab
           (gecko--event "GeckoView:WebExtension:SetTabActive"
-                             '((active . :false)))))
+                        '((active . :false)))))
       (setq gecko--tab (current-buffer))
       (gecko--event "GeckoView:WebExtension:SetTabActive" '((active . t))))))
 
@@ -404,8 +404,8 @@ commands that yank only ever insert text."
 UNIT is `line', `character' (sideways), `half' a page, `page' or `whole'
 to an end.  What scrolls is what can scroll that way nearest the focus."
   (gecko--page "scroll" `((unit . ,(symbol-name unit))
-                               (forward . ,(gecko--bool (> count 0)))
-                               (count . ,(abs count)))))
+                          (forward . ,(gecko--bool (> count 0)))
+                          (count . ,(abs count)))))
 
 (defun gecko--scrolling (unit sign)
   "Return a command that scrolls the page count UNITs, in the direction of SIGN."
@@ -554,8 +554,8 @@ The page also hears whether the selection is of whole lines."
     (unless (equal caret gecko--caret)
       (setq gecko--caret caret)
       (gecko--page "select"
-                        `(,@(and (car caret) `((mode . ,(car caret))))
-                          (lines . ,(gecko--bool (cdr caret))))))))
+                   `(,@(and (car caret) `((mode . ,(car caret))))
+                     (lines . ,(gecko--bool (cdr caret))))))))
 
 (defun gecko--unselect ()
   "Leave the page no selection, on the way out of visual state."
@@ -575,7 +575,7 @@ direction of SIGN, extending the selection in visual state."
            (gecko--page
             "move" `((unit . ,unit) (forward . ,(gecko--bool (> sign 0)))
                      (extend . ,(gecko--bool (or gecko--extend
-                                                      (evil-visual-state-p))))
+                                                 (evil-visual-state-p))))
                      (count . ,count))))))
     (push command gecko--motions)
     command))
@@ -671,8 +671,8 @@ the caret goes to it."
                  (let ((text (minibuffer-contents-no-properties)))
                    (with-current-buffer page
                      (gecko--page "find" `((text . ,text)
-                                                (backward . ,(gecko--bool backward))
-                                                (again . :false)))))))
+                                           (backward . ,(gecko--bool backward))
+                                           (again . :false)))))))
          text)
     (gecko--page "findBegin")
     (unwind-protect
@@ -701,8 +701,8 @@ the caret goes to it."
       (user-error "No search in this page yet"))
     (dotimes (_ count)
       (gecko--page "find" `((text . ,text)
-                                 (backward . ,(gecko--bool (xor backward reverse)))
-                                 (again . t))))
+                            (backward . ,(gecko--bool (xor backward reverse)))
+                            (again . t))))
     (gecko--found)))
 
 (defun gecko-find-previous (count)
@@ -741,8 +741,8 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
         (setq typed (concat typed (string char)))
         (gecko--page "hintsFilter" `((typed . ,typed)))))
     (setq picked (gecko--query "hintsPick"
-                                    `((label . ,typed)
-                                      ,@(and where `((where . ,(symbol-name where)))))))
+                               `((label . ,typed)
+                                 ,@(and where `((where . ,(symbol-name where)))))))
     (when picked
       (setq gecko--field-insert t)
       (evil-insert-state)
@@ -841,7 +841,7 @@ Each is (URL KIND TITLE VISITED)."
                   (gethash "title" place)
                   (gethash "visited" place)))
           (gecko--fetch "Emacs:Places:Search"
-                      `((text . ,text) (limit . ,gecko-completion-limit)))))
+                        `((text . ,text) (limit . ,gecko-completion-limit)))))
 
 (defvar gecko--icons (make-hash-table :test #'equal)
   "The icons of the pages offered: a hash table from address to image.
@@ -866,7 +866,7 @@ For a page without an icon, return `none'."
        (puthash url (gecko--icon-image icon size) gecko--icons))
      urls
      (gecko--fetch "Emacs:Places:Icons"
-                 `((urls . ,(vconcat urls)) (size . ,size))))))
+                   `((urls . ,(vconcat urls)) (size . ,size))))))
 
 (defun gecko--matches-p (words &rest texts)
   "Return non-nil if each of WORDS begins a word of one of TEXTS.
@@ -996,7 +996,7 @@ Majutsu's log do: what is offered stays whole."
 
 (add-to-list 'completion-styles-alist
              '(gecko-url gecko--try-url gecko--all-urls
-                         "The places Gecko and its pages have for what is typed."))
+               "The places Gecko and its pages have for what is typed."))
 (add-to-list 'completion-category-defaults '(gecko-url (styles gecko-url)))
 
 (defvar-local gecko--url-function #'ignore
@@ -1112,77 +1112,77 @@ history, cookies and permissions? " url))
 (defconst gecko--ignored-commands
   '(;; Changes to text: the buffer's one character is not the page's.
     evil-change evil-change-line evil-substitute evil-change-whole-line
-    evil-delete evil-delete-line evil-delete-char evil-delete-backward-char
-    evil-replace evil-replace-state evil-enter-replace-state
-    evil-insert-resume evil-insert-0-line
-    evil-open-below evil-open-above
-    evil-paste-after evil-paste-before
-    evil-paste-after-cursor-after evil-paste-before-cursor-after
-    evil-paste-pop evil-paste-pop-next
-    evil-join evil-join-whitespace evil-indent evil-undo evil-redo
-    evil-shift-left evil-shift-right evil-invert-char evil-invert-case
-    evil-downcase evil-upcase evil-rot13 evil-fill evil-fill-and-move
-    evil-ex-repeat-substitute evil-ex-repeat-global-substitute
-    evil-repeat evil-repeat-pop evil-repeat-pop-next evil-shell-command
-    ispell-word
-    evil-toggle-fold evil-open-fold evil-open-fold-rec evil-close-fold
-    evil-open-folds evil-close-folds
-    ;; The page's selection is one run of text, and browsing has none; the
-    ;; states that have one map these again.
-    evil-yank evil-yank-line evil-visual-block evil-visual-restore
-    evil-visual-exchange-corners
-    ;; Motions the page's caret has no like of, or browsing has no caret
-    ;; for; the states that have one map those it can do again.
-    evil-forward-word-begin evil-forward-WORD-begin
-    evil-forward-word-end evil-forward-WORD-end
-    evil-backward-word-begin evil-backward-WORD-begin
-    evil-backward-word-end evil-backward-WORD-end
-    evil-find-char evil-find-char-backward
-    evil-find-char-to evil-find-char-to-backward
-    evil-repeat-find-char evil-repeat-find-char-reverse
-    evil-end-of-line evil-beginning-of-line evil-first-non-blank
-    evil-beginning-of-visual-line evil-end-of-visual-line
-    evil-first-non-blank-of-visual-line evil-last-non-blank
-    evil-middle-of-visual-line evil-percentage-of-line
-    evil-goto-char evil-goto-column
-    evil-forward-paragraph evil-backward-paragraph
-    evil-forward-sentence-begin evil-backward-sentence-begin
-    evil-forward-section-begin evil-forward-section-end
-    evil-backward-section-begin evil-backward-section-end
-    evil-next-close-paren evil-previous-open-paren
-    evil-next-close-brace evil-previous-open-brace evil-jump-item
-    evil-next-line-first-non-blank evil-next-line-1-first-non-blank
-    evil-previous-line-first-non-blank
-    evil-window-top evil-window-middle evil-window-bottom
-    evil-goto-mark evil-goto-mark-line evil-set-marker
-    evil-next-mark evil-next-mark-line
-    evil-previous-mark evil-previous-mark-line
-    evil-goto-last-change evil-goto-last-change-reverse
-    evil-next-flyspell-error evil-prev-flyspell-error
-    evil-lookup evil-goto-definition evil-jump-to-tag
-    evil-next-match evil-previous-match
-    evil-search-word-forward evil-ex-search-word-forward
-    evil-search-word-backward evil-ex-search-word-backward
-    evil-search-unbounded-word-forward evil-ex-search-unbounded-word-forward
-    evil-search-unbounded-word-backward evil-ex-search-unbounded-word-backward
-    ;; Scrolling that puts a line of text somewhere.
-    evil-scroll-left evil-scroll-right
-    evil-scroll-start-column evil-scroll-end-column
-    evil-scroll-top-line-to-bottom evil-scroll-bottom-line-to-top
-    evil-scroll-line-to-top evil-scroll-line-to-top-first-non-blank
-    evil-scroll-line-to-center evil-scroll-line-to-center-first-non-blank
-    evil-scroll-line-to-bottom evil-scroll-line-to-bottom-first-non-blank
-    ;; Text objects of source text.
-    evil-inner-word evil-inner-WORD evil-a-word evil-a-WORD
-    evil-inner-symbol evil-a-symbol
-    evil-inner-sentence evil-a-sentence
-    evil-inner-paragraph evil-a-paragraph
-    evil-inner-double-quote evil-a-double-quote
-    evil-inner-single-quote evil-a-single-quote
-    evil-inner-back-quote evil-a-back-quote
-    evil-inner-paren evil-a-paren evil-inner-bracket evil-a-bracket
-    evil-inner-curly evil-a-curly evil-inner-angle evil-an-angle
-    evil-inner-tag evil-a-tag)
+                evil-delete evil-delete-line evil-delete-char evil-delete-backward-char
+                evil-replace evil-replace-state evil-enter-replace-state
+                evil-insert-resume evil-insert-0-line
+                evil-open-below evil-open-above
+                evil-paste-after evil-paste-before
+                evil-paste-after-cursor-after evil-paste-before-cursor-after
+                evil-paste-pop evil-paste-pop-next
+                evil-join evil-join-whitespace evil-indent evil-undo evil-redo
+                evil-shift-left evil-shift-right evil-invert-char evil-invert-case
+                evil-downcase evil-upcase evil-rot13 evil-fill evil-fill-and-move
+                evil-ex-repeat-substitute evil-ex-repeat-global-substitute
+                evil-repeat evil-repeat-pop evil-repeat-pop-next evil-shell-command
+                ispell-word
+                evil-toggle-fold evil-open-fold evil-open-fold-rec evil-close-fold
+                evil-open-folds evil-close-folds
+                ;; The page's selection is one run of text, and browsing has none; the
+                ;; states that have one map these again.
+                evil-yank evil-yank-line evil-visual-block evil-visual-restore
+                evil-visual-exchange-corners
+                ;; Motions the page's caret has no like of, or browsing has no caret
+                ;; for; the states that have one map those it can do again.
+                evil-forward-word-begin evil-forward-WORD-begin
+                evil-forward-word-end evil-forward-WORD-end
+                evil-backward-word-begin evil-backward-WORD-begin
+                evil-backward-word-end evil-backward-WORD-end
+                evil-find-char evil-find-char-backward
+                evil-find-char-to evil-find-char-to-backward
+                evil-repeat-find-char evil-repeat-find-char-reverse
+                evil-end-of-line evil-beginning-of-line evil-first-non-blank
+                evil-beginning-of-visual-line evil-end-of-visual-line
+                evil-first-non-blank-of-visual-line evil-last-non-blank
+                evil-middle-of-visual-line evil-percentage-of-line
+                evil-goto-char evil-goto-column
+                evil-forward-paragraph evil-backward-paragraph
+                evil-forward-sentence-begin evil-backward-sentence-begin
+                evil-forward-section-begin evil-forward-section-end
+                evil-backward-section-begin evil-backward-section-end
+                evil-next-close-paren evil-previous-open-paren
+                evil-next-close-brace evil-previous-open-brace evil-jump-item
+                evil-next-line-first-non-blank evil-next-line-1-first-non-blank
+                evil-previous-line-first-non-blank
+                evil-window-top evil-window-middle evil-window-bottom
+                evil-goto-mark evil-goto-mark-line evil-set-marker
+                evil-next-mark evil-next-mark-line
+                evil-previous-mark evil-previous-mark-line
+                evil-goto-last-change evil-goto-last-change-reverse
+                evil-next-flyspell-error evil-prev-flyspell-error
+                evil-lookup evil-goto-definition evil-jump-to-tag
+                evil-next-match evil-previous-match
+                evil-search-word-forward evil-ex-search-word-forward
+                evil-search-word-backward evil-ex-search-word-backward
+                evil-search-unbounded-word-forward evil-ex-search-unbounded-word-forward
+                evil-search-unbounded-word-backward evil-ex-search-unbounded-word-backward
+                ;; Scrolling that puts a line of text somewhere.
+                evil-scroll-left evil-scroll-right
+                evil-scroll-start-column evil-scroll-end-column
+                evil-scroll-top-line-to-bottom evil-scroll-bottom-line-to-top
+                evil-scroll-line-to-top evil-scroll-line-to-top-first-non-blank
+                evil-scroll-line-to-center evil-scroll-line-to-center-first-non-blank
+                evil-scroll-line-to-bottom evil-scroll-line-to-bottom-first-non-blank
+                ;; Text objects of source text.
+                evil-inner-word evil-inner-WORD evil-a-word evil-a-WORD
+                evil-inner-symbol evil-a-symbol
+                evil-inner-sentence evil-a-sentence
+                evil-inner-paragraph evil-a-paragraph
+                evil-inner-double-quote evil-a-double-quote
+                evil-inner-single-quote evil-a-single-quote
+                evil-inner-back-quote evil-a-back-quote
+                evil-inner-paren evil-a-paren evil-inner-bracket evil-a-bracket
+                evil-inner-curly evil-a-curly evil-inner-angle evil-an-angle
+                evil-inner-tag evil-a-tag)
   "Evil commands that mean nothing in a page as it is browsed.
 They would act on the buffer's one character; as in video.el, they are
 remapped as one policy.  Normal and visual state map again what the
@@ -1280,14 +1280,14 @@ page's caret and selection can do.")
 (require 'appkit-evil nil t)
 (with-eval-after-load 'appkit-bindings
   (appkit-bindings-define 'gecko-mode-map 'read-only
-                          'activate #'gecko-activate
-                          'refresh #'gecko-reload
-                          'next-button #'gecko-next-button
-                          'previous-button #'gecko-previous-button
-                          'copy-link #'gecko-copy-link
-                          'attach-clipboard #'gecko-attach-clipboard
-                          'history-older #'gecko-back
-                          'history-newer #'gecko-forward)
+    'activate #'gecko-activate
+    'refresh #'gecko-reload
+    'next-button #'gecko-next-button
+    'previous-button #'gecko-previous-button
+    'copy-link #'gecko-copy-link
+    'attach-clipboard #'gecko-attach-clipboard
+    'history-older #'gecko-back
+    'history-newer #'gecko-forward)
   (appkit-bindings-enable-evil 'gecko-mode-map))
 
 ;;;; What the page does
@@ -1396,7 +1396,7 @@ FUNCTION gets the answer and whether it is a success."
     (user-error "Gecko is not running"))
   (puthash (cl-incf gecko--last-callback) function gecko--callbacks)
   (gecko--send `((t . "event") (d . "") (e . ,event) (data . ,data)
-                      (cb . ,gecko--last-callback))))
+                 (cb . ,gecko--last-callback))))
 
 (defun gecko--answer (callback data)
   "Give Gecko's CALLBACK the answer DATA."
@@ -1482,6 +1482,7 @@ MESSAGE is the whole message."
                               (gethash "newSessionId" data) nil (current-buffer)
                               (gethash "uri" data))
              (gecko--reply message t)))
+
 (defun gecko--open-link (url where)
   "Open URL, a link of the page, in a new page WHERE, as the page would.
 WHERE is `background' or what `gecko--display-action' takes."
@@ -1617,12 +1618,12 @@ page."
                  (or (gecko--window-size)
                      (cons (window-body-width nil t) (window-body-height nil t)))))
       (gecko--send `((t . "open") (id . ,gecko--id)
-                          (width . ,width) (height . ,height)
-                          (initData
-                           . ((settings
-                               . (,@gecko-settings
-                                  ,@gecko--session-settings))
-                              (modules . ,gecko-modules))))))
+                     (width . ,width) (height . ,height)
+                     (initData
+                      . ((settings
+                          . (,@gecko-settings
+                             ,@gecko--session-settings))
+                         (modules . ,gecko-modules))))))
     (when gecko--load
       (gecko--event "GeckoView:LoadUri" gecko--load)
       (setq gecko--load nil))))
