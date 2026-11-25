@@ -52,6 +52,12 @@
        (cons (frame-text-width gecko--field-frame)
              (frame-text-height gecko--field-frame))))
 
+(defun input-test--look (attribute)
+  "Return ATTRIBUTE of the field's look in the frame in the field's place."
+  (plist-get (car (last (buffer-local-value 'gecko--field-look
+                                            (gecko--field-buffer))))
+             attribute))
+
 (defmacro input-test--in-field (&rest body)
   "Edit the copy of the page's field with BODY, as a command would."
   `(with-current-buffer (gecko--field-buffer)
@@ -318,10 +324,8 @@
       ((eq (selected-frame) gecko--field-frame) . t)
       ((buffer-local-value 'evil-state (gecko--field-buffer)) . insert)
       ;; In the field's colors, without line numbers.
-      ((face-attribute 'default :foreground gecko--field-frame)
-       . "#123456")
-      ((face-attribute 'default :background gecko--field-frame)
-       . "#fffbe6")
+      ((input-test--look :foreground) . "#123456")
+      ((input-test--look :background) . "#fffbe6")
       ((frame-parameter gecko--field-frame 'cursor-color) . "#c00000")
       ((buffer-local-value 'display-line-numbers (gecko--field-buffer))
        . nil)))

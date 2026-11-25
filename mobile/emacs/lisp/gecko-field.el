@@ -54,6 +54,8 @@ key by key."
 (defvar-local gecko--serial 0
   "The serial number of Emacs's last edit or selection in the field.")
 (defvar-local gecko--multiline nil "Whether the field has lines.")
+(defvar-local gecko--field-look nil
+  "The cookie of the remapping that gives the field's frame the field's look.")
 (defvar-local gecko--told nil
   "The field's selection as (ANCHOR . FOCUS), as the page has it lately.")
 (defvar gecko--applying nil "Non-nil while the copy takes the page's changes.")
@@ -197,6 +199,7 @@ key by key."
           (let ((window (frame-root-window gecko--field-frame)))
             (set-window-buffer window gecko--field-buffer)
             (set-window-dedicated-p window t)
+            (set-window-parameter window 'gecko-field t)
             (set-window-parameter window 'mode-line-format 'none)
             (set-window-parameter window 'header-line-format 'none))
           ;; Emacs made it for a window with a mode line, two lines high,
@@ -205,24 +208,26 @@ key by key."
         ;; The keyboard reaches it through the frame that has the session.
         (unless (eq (frame-parent gecko--field-frame) parent)
           (set-frame-parameter gecko--field-frame 'parent-frame parent))
-        ;; It has the field's colors, as the page would draw it.
-        (unless (equal (frame-parameter gecko--field-frame
-                                        'gecko-look)
-                       look)
-          (pcase-let ((`(,color ,background ,caret) look))
-            (set-frame-parameter gecko--field-frame 'gecko-look look)
-            (set-face-attribute 'default gecko--field-frame
-                                :foreground color :background background)
+        ;; It has the field's colors, as the page would draw it, and text
+        ;; as much larger than that of the frame of the page as the page
+        ;; is.  They are the buffer's in the frame's window, not the
+        ;; frame's: code that measures text in the selected frame, such
+        ;; as telega's, would measure it at the page's zoom.
+        (pcase-let* ((`(,color ,background ,caret) look)
+                     (spec `(:foreground ,color :background ,background
+                             :height ,(round (* (face-attribute 'default
+                                                                :height parent)
+                                                (gecko--zoom-factor page))))))
+          (with-current-buffer (gecko--field-buffer)
+            (unless (equal (car (last gecko--field-look)) spec)
+              (when gecko--field-look
+                (face-remap-remove-relative gecko--field-look))
+              (setq gecko--field-look
+                    (face-remap-add-relative
+                     'default `(:filtered (:window gecko-field t) ,spec)))))
+          (unless (equal (frame-parameter gecko--field-frame 'cursor-color)
+                         caret)
             (set-frame-parameter gecko--field-frame 'cursor-color caret)))
-        ;; Its text is as much larger than that of the frame of the page
-        ;; as the page is.  Emacs makes the height asked for that of the
-        ;; font it finds, so the frame keeps what it was asked for.
-        (let ((height (round (* (face-attribute 'default :height parent)
-                                (gecko--zoom-factor page)))))
-          (unless (eql (frame-parameter gecko--field-frame 'gecko-height)
-                       height)
-            (set-frame-parameter gecko--field-frame 'gecko-height height)
-            (set-face-attribute 'default gecko--field-frame :height height)))
         (set-frame-size gecko--field-frame width height t)
         (unless (eql (frame-parameter gecko--field-frame 'gecko-field)
                      generation)
