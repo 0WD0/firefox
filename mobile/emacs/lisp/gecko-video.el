@@ -35,9 +35,9 @@ From the page of the video, go back to the page it is in."
                (unless ok (message "No picture in picture: %s" answer)))
              gecko--callbacks)
     (gecko--send `((t . "event") (d . ,(concat "view:" gecko--id))
-                        (e . "GeckoView:PictureInPicture:Request")
-                        (data . ,(make-hash-table))
-                        (cb . ,gecko--last-callback))))))
+                   (e . "GeckoView:PictureInPicture:Request")
+                   (data . ,(make-hash-table))
+                   (cb . ,gecko--last-callback))))))
 
 (defun gecko--end-video ()
   "End the video of the current page that a page of its own shows."
@@ -91,7 +91,7 @@ From the page of the video, go back to the page it is in."
 (defun gecko--video-control (name &rest data)
   "Send the player of the video this page shows Gecko's message NAME with DATA."
   (gecko--event "GeckoView:PictureInPicture:Control"
-                     `((name . ,name) (data . ,(or data (make-hash-table))))))
+                `((name . ,name) (data . ,(or data (make-hash-table))))))
 
 (defun gecko--video-request (page operation argument)
   "Pass video.el's OPERATION with ARGUMENT on to the video PAGE shows."

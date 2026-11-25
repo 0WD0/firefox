@@ -143,7 +143,7 @@ GROUP is the label of the group they are in."
        (cond ((eq (gethash "disabled" item) t) nil)
              ((gethash "items" item)
               (gecko--select-items (gethash "items" item)
-                                        (concat label " / ")))
+                                   (concat label " / ")))
              ((eq (gethash "separator" item) t) nil)
              (t (list (cons label item))))))
    items))

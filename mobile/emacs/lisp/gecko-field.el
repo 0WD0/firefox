@@ -356,7 +356,7 @@ The copy goes on in the Evil state the page's buffer was in."
 
 (with-eval-after-load 'appkit-bindings
   (appkit-bindings-define 'gecko-field-mode-map 'input
-                          'attach-clipboard #'gecko-attach-clipboard)
+    'attach-clipboard #'gecko-attach-clipboard)
   (appkit-bindings-enable-evil 'gecko-field-mode-map))
 
 (provide 'gecko-field)

@@ -160,8 +160,8 @@ which then go on doing so."
 ;; As in the pages of video.el, and as a browser's keys are.
 (defconst gecko--zoom-bindings
   '((gecko-zoom-adjust "<remap> <text-scale-increase>"
-                       "<remap> <text-scale-decrease>"
-                       "<remap> <text-scale-adjust>")
+     "<remap> <text-scale-decrease>"
+     "<remap> <text-scale-adjust>")
     (gecko-zoom-in "C-+" "C-=")
     (gecko-zoom-out "C--")
     (gecko-zoom-reset "C-0"))

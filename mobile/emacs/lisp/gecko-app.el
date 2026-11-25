@@ -24,25 +24,32 @@
 (defvar gecko-app--app nil "The App of the Gecko that runs.")
 
 (defun gecko-app--init (_context _input)
-  (appkit-next :model '(:places 0) :render appkit-render-none))
+  (appkit-next
+   :model '(:places 0)
+   :render appkit-render-none))
 
 (defun gecko-app--update (_context model message)
   "Tell the Surfaces what MESSAGE says changed; MODEL counts the changes."
   (pcase message
     ('places-changed
      (let ((count (1+ (plist-get model :places))))
-       (appkit-next :model (list :places count) :render appkit-render-none
-                    :commands (list (appkit-command-publish 'places count)))))
+       (appkit-next
+        :model (list :places count)
+        :render appkit-render-none
+        :commands (list (appkit-command-publish 'places count)))))
     (`(icons-changed ,urls)
-     (appkit-next :model model :render appkit-render-none
-                  :commands (list (appkit-command-publish 'icons urls))))
+     (appkit-next
+      :model model
+      :render appkit-render-none
+      :commands (list (appkit-command-publish 'icons urls))))
     (_ (appkit-next-reject (format "Not a message for Gecko's App: %S"
                                    message)))))
 
 (defconst gecko-app--type
-  (appkit-app-type-create :name 'gecko
-                          :init #'gecko-app--init
-                          :update #'gecko-app--update))
+  (appkit-app-type-create
+   :name 'gecko
+   :init #'gecko-app--init
+   :update #'gecko-app--update))
 
 (defun gecko-app ()
   "Return the App of the Gecko that runs, starting Gecko first if need be."
@@ -62,7 +69,9 @@ they return the message that tells of it."
             (gecko--request (car input) (cdr input)
                             (lambda (answer ok)
                               (funcall (if ok resolve reject) answer)))
-            (appkit-cancellation-create :kind 'logical :cancel #'ignore))
+            (appkit-cancellation-create
+             :kind 'logical
+             :cancel #'ignore))
    :success (lambda (_input answer) (funcall success answer))
    :failure (lambda (_input reason) (funcall failure reason))))
 
