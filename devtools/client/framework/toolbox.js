@@ -887,7 +887,7 @@ class Toolbox extends EventEmitter {
     if (
       targetFront.targetForm.isPopup &&
       !targetFront.isTopLevel &&
-      this.#descriptorFront.isLocalTab
+      this.#descriptorFront.localTab
     ) {
       await this.switchHostToTab(targetFront.targetForm.browsingContextID);
     }
@@ -1967,7 +1967,7 @@ class Toolbox extends EventEmitter {
    * the host changes.
    */
   #buildDockOptions() {
-    if (!this.#descriptorFront.isLocalTab) {
+    if (!this.#descriptorFront.localTab) {
       this.component.setDockOptionsEnabled(false);
       this.component.setCanCloseToolbox(false);
       return;
@@ -3947,7 +3947,7 @@ class Toolbox extends EventEmitter {
    *        The host type of the new host object
    */
   switchHost(hostType) {
-    if (hostType == this.hostType || !this.#descriptorFront.isLocalTab) {
+    if (hostType == this.hostType || !this.#descriptorFront.localTab) {
       return null;
     }
 

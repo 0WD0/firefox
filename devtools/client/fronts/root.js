@@ -254,6 +254,13 @@ class RootFront extends FrontClassWithSpec(rootSpec) {
       // devtools/client/framework/test/browser_toolbox_target.js is passing such
       // a fake tab.
       descriptorFront.setLocalTab(filter.tab);
+    } else if (
+      typeof filter?.browserId == "number" &&
+      this._client.isLocalClient
+    ) {
+      // A tab of this process found by its browserId, as
+      // about:devtools-toolbox has it without a remoteId, is local too.
+      descriptorFront.setLocal();
     }
 
     return descriptorFront;
