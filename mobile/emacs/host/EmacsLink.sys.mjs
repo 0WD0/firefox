@@ -88,18 +88,46 @@ export class EmacsLinkChild extends JSWindowActorChild {
  * what its params.triggeringPrincipal, or else a page of no site, may,
  * and openTrustedLinkIn the front end's own.  WHERE "window" is a window
  * of its own, and else params.inBackground says whether it is in front.
+ * params.resolveOnContentBrowserCreated gets the new page's browser, as
+ * the profiler has it to hand its profile to the page.
  */
 export function openLinksIn(window) {
-  const open = (url, where, params = {}) =>
-    window.WindowEventDispatcher.sendRequest("Emacs:OpenLink", {
-      uri: url,
-      where:
-        where == "window"
-          ? "window"
-          : params.inBackground
-            ? "background"
-            : "foreground",
-    });
+  const open = async (url, where, params = {}) => {
+    // The host answers with the page's session, whose window it has
+    // opened by then.
+    const id = await window.WindowEventDispatcher.sendRequestForResult(
+      "Emacs:OpenLink",
+      {
+        uri: url,
+        where:
+          where == "window"
+            ? "window"
+            : params.inBackground
+              ? "background"
+              : "foreground",
+      }
+    );
+    if (params.resolveOnContentBrowserCreated) {
+      const page = Services.ww.getWindowByName(id);
+      if (!page.browser) {
+        // geckoview.js makes it as the window starts up, before it says
+        // so.  The window's document is still the first about:blank.
+        await new Promise(resolve => {
+          const started = subject => {
+            if (subject == page) {
+              Services.obs.removeObserver(
+                started,
+                "browser-delayed-startup-finished"
+              );
+              resolve();
+            }
+          };
+          Services.obs.addObserver(started, "browser-delayed-startup-finished");
+        });
+      }
+      params.resolveOnContentBrowserCreated(page.browser);
+    }
+  };
   window.openWebLinkIn = (url, where, params = {}) => {
     try {
       Services.scriptSecurityManager.checkLoadURIStrWithPrincipal(

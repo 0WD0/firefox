@@ -1472,9 +1472,12 @@ WHERE is `background' or what `gecko--display-action' takes."
                    (current-buffer) url))
 
 (gecko--on "Emacs:OpenLink"
-           (lambda (_event data _message)
-             (gecko--open-link (gethash "uri" data)
-                               (intern (gethash "where" data)))))
+           (lambda (_event data message)
+             (let ((page (gecko--open-link (gethash "uri" data)
+                                           (intern (gethash "where" data)))))
+               ;; Gecko's front end may wait for the page's browser.
+               (when (gethash "cb" message)
+                 (gecko--reply message (buffer-local-value 'gecko--id page))))))
 ;; Text the mouse selected is a selection as any other, and a click that
 ;; drops it ends visual state.
 (gecko--on "Emacs:Selection"

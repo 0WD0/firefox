@@ -96,10 +96,12 @@ async function openProfilerTab({ profilerViewMode, defaultPanel }) {
   // Find the most recently used window, as the DevTools client could be in a variety
   // of hosts.
   // Note that when running from the browser toolbox, there won't be the browser window,
-  // but only the browser toolbox document.
+  // but only the browser toolbox document.  A GeckoView embedder's windows
+  // have openWebLinkIn if it opens links in tabs of its own.
   const win =
     Services.wm.getMostRecentBrowserWindow() ||
-    Services.wm.getMostRecentWindow("devtools:toolbox");
+    Services.wm.getMostRecentWindow("devtools:toolbox") ||
+    Services.wm.getMostRecentWindow("navigator:geckoview");
   if (!win) {
     throw new Error("No browser window");
   }
