@@ -45,9 +45,7 @@
   (when-let* ((menu (seq-find (lambda (frame)
                                 (frame-parameter frame 'wayland--popup))
                               (frame-list))))
-    (pcase-let ((`(,left ,top . ,_)
-                 (window-body-pixel-edges
-                  (get-buffer-window (gecko-test-buffer))))
+    (pcase-let ((`(,left ,top) (gecko-test-origin))
                 (`(,x . ,y) (frame-position menu)))
       (list (- x left) (- y top)))))
 
@@ -67,9 +65,13 @@
   (equal (current-kill 0) (gecko-test-local 'gecko--url)))
 
 (gecko-test-run
- '(;; Selected text is copied, or searched for.
-   ((progn (delete-other-windows)
-           (setq gecko-search-url (concat (gecko-test-local 'gecko--url)
+ '(;; The page has the frame to itself.  Until Gecko draws it that large,
+   ;; Emacs stretches what it drew last, and a click goes where that shows:
+   ;; the picture's top edge is in place once it is no longer stretched.
+   ((delete-other-windows)
+    (((gecko-test-page-pixel 60 82) . (32 144 96))))
+   ;; Selected text is copied, or searched for.
+   ((progn (setq gecko-search-url (concat (gecko-test-local 'gecko--url)
                                           "?q=%s"))
            (menu-test--right 60 183))
     (((menu-test--items)
