@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>{}</title>
+<style>
+  body { margin: 0; background: #111; color: #eee; }
+  input { position: absolute; font: 20px monospace; }
+  #boxes { position: absolute; left: 20px; top: 20px; display: flex; gap: 8px; }
+  #boxes div { width: 40px; height: 48px; border: 1px solid #888; }
+  /* One field over the boxes the page draws its text in, as pages that
+     take a code have it. */
+  #code {
+    left: 20px; top: 20px; width: 280px; height: 50px; padding: 0; border: 0;
+    color: transparent; background: transparent; caret-color: transparent;
+  }
+  #faint { left: 20px; top: 100px; width: 200px; height: 30px; opacity: 0; }
+  #plain { left: 20px; top: 160px; width: 200px; height: 30px; }
+</style>
+<div id="boxes">
+  <div></div><div></div><div></div><div></div><div></div><div></div>
+</div>
+<input id="code" maxlength="6">
+<input id="faint">
+<input id="plain">
+<script>
+  const state = { code: "", faint: "", plain: "", focus: "" };
+  const show = () => (document.title = JSON.stringify(state));
+  const boxes = document.querySelectorAll("#boxes div");
+  for (const field of document.querySelectorAll("input")) {
+    field.oninput = () => {
+      state[field.id] = field.value;
+      if (field.id == "code") {
+        boxes.forEach((box, index) => (box.textContent = field.value[index] ?? ""));
+      }
+      show();
+    };
+    field.onfocus = () => ((state.focus = field.id), show());
+  }
+  show();
+</script>

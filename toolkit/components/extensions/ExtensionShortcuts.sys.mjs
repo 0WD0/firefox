@@ -468,7 +468,12 @@ export class ExtensionShortcuts {
       if (actionFor) {
         action = actionFor(this.extension);
         let win = event.target.documentGlobal;
-        action.triggerAction(win);
+        if (action.triggerAction) {
+          action.triggerAction(win);
+        } else {
+          // GeckoView's actions, whose popup the embedder shows.
+          action.openPopup(win.tab);
+        }
       } else {
         this.onCommand(name);
       }

@@ -75,6 +75,9 @@ bool RenderCompositorNative::BeginFrame() {
     if (bufferSize.IsEmpty()) {
       return false;
     }
+    // The window's layer takes its buffers from the pool, which only gets
+    // back those the compositor let go of when a frame begins.
+    mSurfacePoolHandle->OnBeginFrame();
     if (mNativeLayerForEntireWindow &&
         mNativeLayerForEntireWindow->GetSize() != bufferSize) {
       mNativeLayerRoot->RemoveLayer(mNativeLayerForEntireWindow);
@@ -106,6 +109,7 @@ RenderedFrameId RenderCompositorNative::EndFrame(
   if (mNativeLayerForEntireWindow) {
     mNativeLayerForEntireWindow->NotifySurfaceReady();
     mNativeLayerRoot->CommitToScreen();
+    mSurfacePoolHandle->OnEndFrame();
   }
 
   return frameId;

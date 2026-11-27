@@ -87,6 +87,13 @@ class nsCaret final : public nsISelectionListener {
    * selection is not collapsed.
    */
   void SetVisibilityDuringSelection(bool aVisibility);
+  /**
+   * Whether the focus manager shows the caret at the document's selection
+   * whenever no text field has it, as it does for all documents when the
+   * user browses with a caret.
+   */
+  void SetBrowsing(bool aBrowsing) { mBrowsing = aBrowsing; }
+  bool IsBrowsing() const { return mBrowsing; }
 
   /**
    * Set the caret's position explicitly to the specified node and offset
@@ -244,6 +251,7 @@ class nsCaret final : public nsISelectionListener {
    * the selection is not collapsed.
    */
   bool mShowDuringSelection = false;
+  bool mBrowsing = false;
 
   /**
    * If the caret position is fixed, it's been overridden externally and it

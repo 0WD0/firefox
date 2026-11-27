@@ -93,6 +93,11 @@ loader.lazyRequireGetter(
 );
 loader.lazyRequireGetter(
   this,
+  "EmbedderResponsive",
+  "resource://devtools/client/responsive/embedder.js"
+);
+loader.lazyRequireGetter(
+  this,
   "TRACER_LOG_METHODS",
   "resource://devtools/shared/specs/tracer.js",
   true
@@ -574,9 +579,13 @@ exports.ToolboxButtons = [
       "toolbox.buttons.responsive",
       osString == "Darwin" ? "Cmd+Opt+M" : "Ctrl+Shift+M"
     ),
-    isToolSupported: toolbox => toolbox.commands.descriptorFront.isLocalTab,
+    isToolSupported: toolbox => toolbox.canLaunchResponsiveMode,
     onClick(event, toolbox) {
       const { localTab } = toolbox.commands.descriptorFront;
+      if (!localTab) {
+        EmbedderResponsive.request(toolbox);
+        return;
+      }
       const browserWindow = localTab.ownerDocument.defaultView;
       ResponsiveUIManager.toggle(browserWindow, localTab, {
         trigger: "toolbox",
@@ -585,7 +594,7 @@ exports.ToolboxButtons = [
     isChecked(toolbox) {
       const { localTab } = toolbox.commands.descriptorFront;
       if (!localTab) {
-        return false;
+        return EmbedderResponsive.isActive(toolbox);
       }
       return ResponsiveUIManager.isActiveForTab(localTab);
     },
@@ -593,10 +602,12 @@ exports.ToolboxButtons = [
     setup(toolbox, onChange) {
       ResponsiveUIManager.on("on", onChange);
       ResponsiveUIManager.on("off", onChange);
+      Services.obs.addObserver(onChange, EmbedderResponsive.CHANGE);
     },
     teardown(toolbox, onChange) {
       ResponsiveUIManager.off("on", onChange);
       ResponsiveUIManager.off("off", onChange);
+      Services.obs.removeObserver(onChange, EmbedderResponsive.CHANGE);
     },
   },
   {

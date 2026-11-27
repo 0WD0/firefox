@@ -1432,6 +1432,9 @@ impl AuthrsService {
     fn cancel(&self, tid: u64) -> Result<(), nsresult> {
         if self.clear_transaction(tid) {
             self.usb_token_manager.lock().unwrap().cancel();
+            // What the request's prompts ask for is moot now, whether the
+            // page or the user gave up; its state callback will not run.
+            let _ = cancel_prompts(tid);
         }
         Ok(())
     }

@@ -1,0 +1,62 @@
+# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# widget/moz.build only builds the dispatcher base and its interface for the
+# android and uikit toolkits; build them here for gtk.
+XPIDL_SOURCES += [
+    "/widget/nsIGeckoViewBridge.idl",
+    "nsIEmacsHost.idl",
+]
+XPIDL_MODULE = "emacs_host"
+
+SOURCES += [
+    "/widget/EventDispatcherBase.cpp",
+    "EmacsBridge.cpp",
+    "HostFrames.cpp",
+]
+
+EXPORTS.mozilla.widget += [
+    "/widget/EventDispatcherBase.h",
+    "HostFrames.h",
+]
+
+# The key tables of the native widgets.
+LOCAL_INCLUDES += [
+    "/widget",
+]
+
+include("/ipc/chromium/chromium-config.mozbuild")
+
+CXXFLAGS += CONFIG["MOZ_GTK3_CFLAGS"]
+
+XPCOM_MANIFESTS += [
+    "components.conf",
+]
+
+EXTRA_JS_MODULES += [
+    "EmacsAccount.sys.mjs",
+    "EmacsBuiltinAddons.sys.mjs",
+    "EmacsCommand.sys.mjs",
+    "EmacsDownloads.sys.mjs",
+    "EmacsHostChannel.sys.mjs",
+    "EmacsIcons.sys.mjs",
+    "EmacsLink.sys.mjs",
+    "EmacsLoginPrompter.sys.mjs",
+    "EmacsPictureInPicture.sys.mjs",
+    "EmacsPlaces.sys.mjs",
+    "EmacsWebAuthn.sys.mjs",
+]
+
+# The desktop's part in the content process for the icons of pages, whose
+# parent is EmacsIcons.sys.mjs.
+EXTRA_JS_MODULES += [
+    "/browser/modules/FaviconLoader.sys.mjs",
+]
+
+FINAL_TARGET_FILES.actors += [
+    "/browser/actors/LinkHandlerChild.sys.mjs",
+]
+
+FINAL_LIBRARY = "xul"
