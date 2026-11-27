@@ -506,7 +506,6 @@ release-promotion:
             rebuild-kinds:
                 - release-partner-repack
                 - release-partner-repack-chunking-dummy
-                - release-partner-repack-signing
                 - release-partner-repack-mac-signing
                 - release-partner-repack-mac-notarization
                 - release-partner-repack-repackage
@@ -649,7 +648,7 @@ workers:
             implementation: generic-worker
             os: windows
             worker-type: '{alias}'
-        b-win2025(|-xxlarge):
+        b-win2025(|-xxlarge|-gpu):
             provisioner: '{trust-domain}-{level}'
             implementation: generic-worker
             os: windows

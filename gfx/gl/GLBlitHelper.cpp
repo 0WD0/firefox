@@ -1006,7 +1006,7 @@ bool GLBlitHelper::BlitSdToFramebuffer(const layers::SurfaceDescriptor& asd,
     case layers::SurfaceDescriptor::TAndroidImageReaderImageDescriptor: {
       const auto& sd = asd.get_AndroidImageReaderImageDescriptor();
 
-      auto* imageReaderMap = layers::GpuProcessAndroidImageReaderMap::Get();
+      auto imageReaderMap = layers::GpuProcessAndroidImageReaderMap::Get();
       if (!imageReaderMap) {
         return false;
       }
@@ -1156,11 +1156,10 @@ bool GLBlitHelper::Blit(layers::AndroidImageReader* imageReader,
   ScopedTexture tex(mGL);
   ScopedBindTexture bindTex(mGL, tex.Texture(), LOCAL_GL_TEXTURE_EXTERNAL);
 
-  mGL->TexParams_SetClampNoMips(LOCAL_GL_TEXTURE_EXTERNAL);
-
-  RefPtr<layers::AndroidImageWrapper> image;
-  if (!imageReader->UpdateTexImage(frameId, mGL, tex.Texture(),
-                                   getter_AddRefs(image))) {
+  RefPtr<layers::AndroidImageWrapper> image =
+      imageReader->AcquireImage(frameId);
+  if (!image || !image->WaitForWriteFence(mGL) ||
+      !image->BindToTexture(mGL, tex.Texture())) {
     return false;
   }
 
@@ -1175,6 +1174,24 @@ bool GLBlitHelper::Blit(layers::AndroidImageReader* imageReader,
                                            fbSize, destRect, texSize};
   prog.Draw(baseArgs);
 
+  // Keep this AImage unavailable to the decoder until the blit has read it.
+  const auto& egl = GLContextEGL::Cast(mGL)->mEgl;
+  if (egl->IsExtensionSupported(EGLExtension::ANDROID_native_fence_sync) &&
+      egl->IsExtensionSupported(EGLExtension::KHR_fence_sync)) {
+    if (EGLSync sync =
+            egl->fCreateSyncKHR(LOCAL_EGL_SYNC_NATIVE_FENCE_ANDROID, nullptr)) {
+      mGL->fFlush();
+      UniqueFileHandle readFence(egl->fDupNativeFenceFDANDROID(sync));
+      egl->fDestroySync(sync);
+      if (readFence && image->SetReadFenceFd(std::move(readFence))) {
+        return true;
+      }
+    }
+  }
+
+  // If the read fence could not be exported or stored, finish the blit
+  // before releasing our image reference.
+  mGL->fFinish();
   return true;
 }
 

@@ -1313,6 +1313,12 @@ class MOZ_RAII LineClampLineIterator {
                "descendant.");
     return GetBEndMargins() - mMarginsUntilLastFrame;
   }
+  nscoord GetOffsetBetweenGivenFrames() const {
+    MOZ_ASSERT(mEnteredLastFrameToExit,
+               "Tried getting offset between aFrame and aLastFrameToExit "
+               "before reaching aLastFrameToExit.");
+    return mOffsetBetweenFrames;
+  }
 
   Boundary GetPreviousBoundary() const {
     Boundary boundary = mPreviousBoundary;
@@ -1502,7 +1508,7 @@ class MOZ_RAII LineClampLineIterator {
           // Both BStart, and BEnd border and padding contribute to this block's
           // BSize. BStart border and padding are included in a line's BEnd.
           mCurrentFrameOffset.mCurrentBlockBStart +=
-              child->BStart(mCurrentFrameOffset.mFrame->GetSize());
+              child->BStart(blockLine->mContainerSize);
           mCurrentFrameOffset.mAccumulatedBEndBP +=
               child->GetLogicalUsedBorderAndPadding(mWm).BEnd(mWm);
 
@@ -1519,6 +1525,7 @@ class MOZ_RAII LineClampLineIterator {
                 mCurrentFrameOffset.mCollapsedMargins +
                 mCurrentFrameOffset.mCurrentCollapsingMargin.Get();
             mBPUntilLastFrame = mCurrentFrameOffset.mAccumulatedBEndBP;
+            mOffsetBetweenFrames = mCurrentFrameOffset.mCurrentBlockBStart;
           }
 
           mCurrentFrameOffset.mCurrentLine = child->LinesBegin();
@@ -1569,6 +1576,9 @@ class MOZ_RAII LineClampLineIterator {
 
   // Same as above but for block end border and padding.
   nscoord mBPUntilLastFrame;
+
+  // Block offset between aFrame and aLastFrameToExit
+  nscoord mOffsetBetweenFrames = 0;
 
   // Collection of values that are used to determine where we are in the frame
   // tree, and calculate BSize.
@@ -2659,12 +2669,6 @@ Maybe<nsBlockFrame::LineClampTarget> nsBlockFrame::FindLineClampAutoTarget(
   nscoord rootMaxBSize = aLineClampRoot->GetLineClampRootMaxHeight().value();
   nscoord thisMinBSize = aReflowInput.ComputedMinBSize();
 
-  // This is currently not ready for BlockDir::RL, since that requires us to
-  // check the right side offset (which may change in this reflow)
-  nscoord bOffsetToRoot = wm.GetBlockDir() == WritingMode::BlockDir::TB
-                              ? GetOffsetTo(aLineClampRoot).Y()
-                              : GetOffsetTo(aLineClampRoot).X();
-
   nsBlockFrame* prevFrame = nullptr;
   LineClampLineIterator iter(aLineClampRoot, this, Some(rootMaxBSize));
 
@@ -2678,7 +2682,8 @@ Maybe<nsBlockFrame::LineClampTarget> nsBlockFrame::FindLineClampAutoTarget(
       // When the first line doesn't fit, clamp out the whole container.
       return Some(LineClampTarget{nullptr, nullptr, 0});
     }
-    const nscoord clampedBSize = boundary.mBEnd - bOffsetToRoot;
+    const nscoord clampedBSize =
+        boundary.mBEnd - iter.GetOffsetBetweenGivenFrames();
     return Some(LineClampTarget{boundary.mFrame, boundary.mLine, clampedBSize});
   };
 
@@ -2768,17 +2773,11 @@ Maybe<nsBlockFrame::LineClampTarget> nsBlockFrame::FindLineClampNumberedTarget(
         // calculate its offset to this frame by using its offset to root and
         // this frame's offset to root.
         const WritingMode wm = targetFrame->GetWritingMode();
-        // This is currently not ready for BlockDir::RL, since that requires us
-        // to check the right side offset (which may change in this reflow)
-        const nscoord offsetToRoot =
-            wm.GetBlockDir() == WritingMode::BlockDir::TB
-                ? GetOffsetTo(aLineClampRoot).Y()
-                : GetOffsetTo(aLineClampRoot).X();
-        targetBEnd = targetFrame->BSize(targetFrame->GetWritingMode()) +
-                     iter.GetCurrentFrameBStart() - offsetToRoot +
-                     iter.GetDescendantBEndMargins() +
-                     iter.GetDescendantBEndBP() -
-                     targetFrame->GetLogicalUsedBorderAndPadding(wm).BEnd(wm);
+        targetBEnd =
+            targetFrame->BSize(targetFrame->GetWritingMode()) +
+            iter.GetCurrentFrameBStart() - iter.GetOffsetBetweenGivenFrames() +
+            iter.GetDescendantBEndMargins() + iter.GetDescendantBEndBP() -
+            targetFrame->GetLogicalUsedBorderAndPadding(wm).BEnd(wm);
       }
     }
   }
@@ -4628,7 +4627,7 @@ bool nsBlockFrame::ReflowLine(BlockReflowState& aState, LineIterator aLine,
   // so we don't skip reflow this line.
   nsIFrame* firstChild = aLine->mFirstChild;
   if (firstChild->IsHiddenByContentVisibilityOfInFlowParentForLayout() &&
-      !HasAnyStateBits(NS_FRAME_OWNS_ANON_BOXES)) {
+      !HasAnyStateBits(NS_FRAME_OWNS_ANON_BOXES) && !GetNextContinuation()) {
     return false;
   }
 
@@ -5597,7 +5596,13 @@ void nsBlockFrame::ReflowBlockFrame(BlockReflowState& aState,
               mLines.after_insert(aLine, line);
             }
 
-            PushTruncatedLine(aState, aLine.next(), aKeepReflowGoing);
+            // We don't use PushTruncatedLine() here, as aLine.next() can be
+            // LinesEnd() here when the continuation already lives in our
+            // next in flow, and there is no pushed line to take a page name
+            // from.
+            PushLines(aState, aLine);
+            aState.mReflowStatus.SetIncomplete();
+            *aKeepReflowGoing = false;
 
             // If we need to reflow the continuation of the block child,
             // then we'd better reflow our continuation
@@ -6873,7 +6878,13 @@ bool nsBlockFrame::DrainOverflowLines() {
           }
         }
         ReparentFrames(oofs.mList, prevBlock, this);
-        EnsureFloats()->InsertFrames(nullptr, nullptr, std::move(oofs.mList));
+
+        // The placeholders of these floats are in the overflow lines that we
+        // prepend to our lines below, so put these floats after our pushed
+        // floats.
+        nsIFrame* lastPushedFloat = GetLastPushedFloat();
+        EnsureFloats()->InsertFrames(nullptr, lastPushedFloat,
+                                     std::move(oofs.mList));
         if (!pushedFloats.IsEmpty()) {
           nsFrameList* pf = EnsurePushedFloats();
           pf->InsertFrames(nullptr, nullptr, std::move(pushedFloats));
@@ -6976,13 +6987,7 @@ void nsBlockFrame::DrainSelfPushedFloats() {
     // When we pull back floats, we want to put them with the pushed
     // floats, which must live at the start of our float list, but we
     // want them at the end of those pushed floats.
-    // FIXME: This isn't quite right!  What if they're all pushed floats?
-    nsIFrame* insertionPrevSibling = nullptr; /* beginning of list */
-    for (nsIFrame* f = floats ? floats->FirstChild() : nullptr;
-         f && f->HasAnyStateBits(NS_FRAME_IS_PUSHED_OUT_OF_FLOW);
-         f = f->GetNextSibling()) {
-      insertionPrevSibling = f;
-    }
+    nsIFrame* insertionPrevSibling = GetLastPushedFloat();
 
     nsIFrame* f = ourPushedFloats->LastChild();
     while (f) {
@@ -7186,6 +7191,17 @@ nsFrameList* nsBlockFrame::StealFloats() {
   RemoveStateBits(NS_BLOCK_HAS_FLOATS);
   MOZ_ASSERT(list, "List should always be valid when the property is set!");
   return list;
+}
+
+nsIFrame* nsBlockFrame::GetLastPushedFloat() const {
+  nsIFrame* last = nullptr;
+  for (nsIFrame* f : GetChildList(FrameChildListID::Float)) {
+    if (!f->HasAnyStateBits(NS_FRAME_IS_PUSHED_OUT_OF_FLOW)) {
+      break;
+    }
+    last = f;
+  }
+  return last;
 }
 
 bool nsBlockFrame::HasPushedFloats() const {
@@ -8492,8 +8508,12 @@ UsedClear nsBlockFrame::FindTrailingClear() {
 
 void nsBlockFrame::ReflowPushedFloats(BlockReflowState& aState,
                                       OverflowAreas& aOverflowAreas) {
+#ifdef DEBUG
+  VerifyPushedFloatsAtStart();
+#endif
+
   // Pushed floats live at the start of our float list; see comment
-  // above nsBlockFrame::DrainPushedFloats.
+  // above nsBlockFrame::DrainSelfPushedFloats().
   nsFrameList* floats = GetFloats();
   nsIFrame* f = floats ? floats->FirstChild() : nullptr;
   nsIFrame* prev = nullptr;
@@ -9968,6 +9988,18 @@ void nsBlockFrame::VerifyLines(bool aFinalCheckOK) {
     }
   }
   NS_ASSERTION(!cursor, "stale LineCursorProperty");
+}
+
+void nsBlockFrame::VerifyPushedFloatsAtStart() const {
+  bool seenNonPushedFloat = false;
+  for (const nsIFrame* f : GetChildList(FrameChildListID::Float)) {
+    if (f->HasAnyStateBits(NS_FRAME_IS_PUSHED_OUT_OF_FLOW)) {
+      NS_ASSERTION(!seenNonPushedFloat,
+                   "Pushed floats must be at the start of the floats list");
+    } else {
+      seenNonPushedFloat = true;
+    }
+  }
 }
 
 void nsBlockFrame::VerifyOverflowSituation() {

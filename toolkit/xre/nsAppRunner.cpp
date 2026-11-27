@@ -5041,11 +5041,9 @@ int XREMain::XRE_mainInit(bool* aExitFlag) {
   if (CheckArg("foreground")) {
     // The original process communicates that it was in the foreground by
     // adding this argument.  This new process, which is taking over for
-    // the old one, should make itself the active application.
-    ProcessSerialNumber psn;
-    if (::GetCurrentProcess(&psn) == noErr) {
-      ::SetFrontProcess(&psn);
-    }
+    // the old one, should make itself the active application once AppKit has
+    // finished launching.
+    ActivateMacAppAfterLaunch();
   }
 #endif
 
@@ -5277,7 +5275,7 @@ Maybe<ShouldNotProcessUpdatesReason> ShouldNotProcessUpdates(
   }
 
   // Bug 2055849: Don't process updates if MOZ_DISABLE_UPDATE_PROCESSING is set.
-  // Set by default when using https://github.com/mozilla/firefox-devtools-mcp.
+  // Set by default when using https://github.com/mozilla/firefox-mcp.
   if (EnvHasValue("MOZ_DISABLE_UPDATE_PROCESSING")) {
     NS_WARNING("ShouldNotProcessUpdates(): DisabledByEnvironment");
     return Some(ShouldNotProcessUpdatesReason::DisabledByEnvironment);
@@ -6630,6 +6628,9 @@ nsresult XREMain::XRE_mainRun() {
 #endif
 
 #if defined(MOZ_WIDGET_GTK)
+      nsAppShell::InitLaunchActivationToken(mXDGActivationToken.IsEmpty()
+                                                ? mDesktopStartupID
+                                                : mXDGActivationToken);
       // Clear the environment variables so they won't be inherited by child
       // processes and confuse things.
       for (const auto& name : kStartupTokenNames) {
@@ -7228,16 +7229,8 @@ bool XRE_UseNativeEventProcessing() {
 namespace mozilla {
 
 uint32_t GetMaxWebProcessCount() {
-  // multiOptOut is in int to allow us to run multiple experiments without
-  // introducing multiple prefs a la the autostart.N prefs.
-  if (Preferences::GetInt("dom.ipc.multiOptOut", 0) >=
-      nsIXULRuntime::E10S_MULTI_EXPERIMENT) {
-    return 1;
-  }
-
-  const char* optInPref = "dom.ipc.processCount";
-  uint32_t optInPrefValue = Preferences::GetInt(optInPref, 1);
-  return std::max(1u, optInPrefValue);
+  int32_t processCount = Preferences::GetInt("dom.ipc.processCount", 1);
+  return static_cast<uint32_t>(std::max(1, processCount));
 }
 
 const char* PlatformBuildID() { return gToolkitBuildID; }

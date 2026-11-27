@@ -32,7 +32,6 @@ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Quit
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Refresh
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.ReportBrokenSite
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.SaveAsPdf
-import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.SaveToCollection
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Settings
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Share
 import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Shortcut
@@ -145,9 +144,10 @@ object BrowserMenuConfiguration {
             MenuSectionConfiguration(
                 id = PAGE_CONTROLS_GROUP_ID,
                 presentationMode = Grid,
-                items = listOf(Back, Forward, Share, Refresh),
+                items = listOf(Back, Forward, Bookmark, Share, Refresh),
                 isSticky = true,
                 name = R.string.browser_menu_section_page_controls,
+                showTitles = false,
             )
         val rest =
             listOf(
@@ -166,7 +166,6 @@ object BrowserMenuConfiguration {
                     presentationMode = Row,
                     items =
                         listOf(
-                            Bookmark,
                             FindInPage,
                             DesktopSite,
                             Extensions,
@@ -179,7 +178,6 @@ object BrowserMenuConfiguration {
                                     Shortcut,
                                     AddToHomeScreen,
                                     TabGroup,
-                                    SaveToCollection,
                                     OpenInApp,
                                     SaveAsPdf,
                                     Print,

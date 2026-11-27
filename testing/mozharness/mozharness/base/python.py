@@ -39,18 +39,35 @@ PERFHERDER_SCHEMA_RELPATH = os.path.join(
     "common",
     "performance-artifact-schema.json",
 )
+PERF_EXPECTED_CHANGES_RELPATH = os.path.join(
+    "testing",
+    "performance",
+    "common",
+    "expected_changes.yml",
+)
 
 
-def perfherder_schema_path():
+def _source_path(relpath):
+    """Return the path of `relpath`, from the source checkout containing
+    mozharness, or from mozharness.zip, which carries it at the same relative
+    path."""
     mozharness_root = os.path.abspath(
         os.path.dirname(os.path.dirname(mozharness.__file__))
     )
     topsrcdir = os.path.dirname(os.path.dirname(mozharness_root))
     for root in (topsrcdir, mozharness_root):
-        path = os.path.join(root, PERFHERDER_SCHEMA_RELPATH)
+        path = os.path.join(root, relpath)
         if os.path.exists(path):
             return path
-    return os.path.join(topsrcdir, PERFHERDER_SCHEMA_RELPATH)
+    return os.path.join(topsrcdir, relpath)
+
+
+def perfherder_schema_path():
+    return _source_path(PERFHERDER_SCHEMA_RELPATH)
+
+
+def perf_expected_changes_path():
+    return _source_path(PERF_EXPECTED_CHANGES_RELPATH)
 
 
 class MultipleWheelMatchError(Exception):
@@ -641,14 +658,12 @@ class VirtualenvMixin:
 
                 self._ensure_python_exe(venv_python_bin.parent)
 
-                wheel_args = [
-                    "--only-binary",
-                    ":all:",
-                    "--disable-pip-version-check",
-                    str(wheels["pip"]),
-                    str(wheels["setuptools"]),
-                    str(wheels["wheel"]),
-                ]
+                wheel_args = ["--only-binary", ":all:", "--disable-pip-version-check"]
+                # Under uv nothing in the virtualenv runs pip, and the vendored
+                # pip wheel needs Python 3.10, which some CI workers lack.
+                if not uv_executable:
+                    wheel_args.append(str(wheels["pip"]))
+                wheel_args += [str(wheels["setuptools"]), str(wheels["wheel"])]
                 pip_install_command = pip_command(
                     python_executable=str(venv_python_bin),
                     subcommand="install",

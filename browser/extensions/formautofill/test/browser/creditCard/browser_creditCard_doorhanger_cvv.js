@@ -230,7 +230,7 @@ add_task(async function test_save_doorhanger_content() {
     );
     ok(
       content.querySelector(".payments-doorhanger-options-button"),
-      "The edit button is shown"
+      "The options button is shown"
     );
 
     const toggle = content.querySelector("moz-toggle");
@@ -272,8 +272,8 @@ add_task(async function test_save_doorhanger_toggle_follows_pref() {
     );
     is(
       toggle.getAttribute("data-l10n-id"),
-      "credit-card-doorhanger-dont-save-security-codes-toggle",
-      "The toggle says security codes aren't saved"
+      "credit-card-doorhanger-always-save-security-codes-toggle",
+      "The toggle label doesn't change when the toggle is off"
     );
     is(
       descriptionL10nId(content),
@@ -696,7 +696,7 @@ async function checkPlainUpdateContent(content, { withSecurityCode }) {
   );
   ok(
     content.querySelector(".payments-doorhanger-options-button"),
-    "The edit button is shown"
+    "The options button is shown"
   );
   is(
     cardDetailsL10nId(content),
@@ -841,7 +841,7 @@ async function checkSecurityCodeUpdateContent(content) {
   );
   ok(
     content.querySelector(".payments-doorhanger-options-button"),
-    "The edit button is shown"
+    "The options button is shown"
   );
 
   const toggle = content.querySelector("moz-toggle");
@@ -929,8 +929,8 @@ add_task(async function test_security_code_toggle_switches_to_plain_update() {
     );
     is(
       toggle.getAttribute("data-l10n-id"),
-      "credit-card-doorhanger-dont-save-security-codes-toggle",
-      "The toggle says security codes aren't saved"
+      "credit-card-doorhanger-always-save-security-codes-toggle",
+      "The toggle label doesn't change when the toggle is off"
     );
 
     const notification = getNotification();

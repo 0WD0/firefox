@@ -3,6 +3,8 @@ subsuite = "mozbuild"
 
 ["action/test_assemble_macos_bundle.py"]
 
+["action/test_check_binary.py"]
+
 ["action/test_dumpsymbols.py"]
 
 ["action/test_fat_aar.py"]
@@ -10,6 +12,8 @@ subsuite = "mozbuild"
 ["action/test_generate_archive_symbols.py"]
 
 ["action/test_html_fragment_preprocessor.py"]
+
+["action/test_l10n_merge.py"]
 
 ["action/test_l10n_stage.py"]
 
@@ -21,6 +25,8 @@ subsuite = "mozbuild"
 
 ["action/test_nsis_stage.py"]
 
+["action/test_preprocess_locale.py"]
+
 ["action/test_node.py"]
 
 ["action/test_package.py"]
@@ -28,6 +34,8 @@ subsuite = "mozbuild"
 ["action/test_process_install_manifest.py"]
 
 ["action/test_run_cargo.py"]
+
+["action/test_wine_exe.py"]
 
 ["action/test_xpi_archive.py"]
 
@@ -99,6 +107,8 @@ subsuite = "mozbuild"
 
 ["controller/test_clobber.py"]
 
+["controller/test_jobserver.py"]
+
 ["controller/test_source_repo.py"]
 
 ["frontend/test_context.py"]
@@ -135,11 +145,11 @@ subsuite = "mozbuild"
 
 ["test_containers.py"]
 
-["test_devtools_mcp.py"]
-
 ["test_dotproperties.py"]
 
 ["test_expression.py"]
+
+["test_firefox_mcp.py"]
 
 ["test_generate_sbom.py"]
 

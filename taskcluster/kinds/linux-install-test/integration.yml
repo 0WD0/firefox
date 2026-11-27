@@ -30,7 +30,7 @@ distros:
             worker-type: b-linux-aarch64
             platform: linux64-aarch64/opt
 
-    channels: [release, beta, devedition, nightly]
+    channels: [release, beta, devedition, nightly, esr]
     locales: [en-US, fr, ja]
 
     # TODO: add snap distro once a suitable CI worker image with snapd is available
@@ -77,7 +77,7 @@ distros:
 
         opensuse-leap:
             symbol: leap
-            pre-install: zypper refresh && zypper install -y curl wget tar xz findutils
+            pre-install: zypper refresh && zypper install -y curl wget tar xz
             docker-image:
                 x64: {in-tree: opensuse-leap-base}
                 a64: {in-tree: opensuse-leap-arm64-base}  # both arches tested intentionally
