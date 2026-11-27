@@ -795,6 +795,10 @@ function startup() {
         actors: {
           // The session playing the video. Answers which video a request should act on.
           GeckoViewPictureInPictureSource: {
+            parent: {
+              esModuleURI:
+                "resource:///actors/GeckoViewPictureInPictureSourceParent.sys.mjs",
+            },
             child: {
               esModuleURI:
                 "resource:///actors/GeckoViewPictureInPictureSourceChild.sys.mjs",

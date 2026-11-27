@@ -307,6 +307,18 @@ parent:
                                                        IMENotification notification);
 
     /**
+     * Tells chrome the colors of the field that has or is getting the IME
+     * focus, as 0xRRGGBB: of its text, of what shows behind it, and of its
+     * caret, and whether its text shows at all.  An input method that draws
+     * the field takes them.  Sent ahead of NotifyIMEFocus and
+     * NotifyIMEPositionChange.
+     */
+    [Nested=inside_cpow] async HostFieldLook(uint32_t aColor,
+                                             uint32_t aBackground,
+                                             uint32_t aCaret,
+                                             bool aShows);
+
+    /**
      * Requests chrome to commit or cancel composition of IME.
      *
      *  cancel                Set true if composition should be cancelled.
@@ -886,6 +898,13 @@ child:
                                     nsString aStringToInsert,
                                     uint32_t aOffset,
 				    PreventSetSelection aPreventSetSelection);
+
+    /**
+     * Show a picture of the focused text field that the parent's input
+     * method drew, in place of the field's own drawing: B8G8R8A8 pixels of
+     * aSize, row after row.  An empty size gives the field its own back.
+     */
+    async HostFieldPicture(BigBuffer aPixels, IntSize aSize);
 
     /**
      * Call PasteTransferable via a controller on the content process

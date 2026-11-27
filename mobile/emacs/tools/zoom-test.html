@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>{}</title>
+<input id="field" style="width: 200px; height: 20px">
+<p id="p">How large the page is, in percent: the pixels of the screen to
+those of CSS, which only a zoom of all of it changes, and the size of this
+text, which any does.</p>
+<script>
+  const say = () => {
+    const title = JSON.stringify({
+      // Gecko has whole numbers of its units to a pixel.
+      ratio: Math.round(devicePixelRatio * 10) * 10,
+      text: Math.round(parseFloat(getComputedStyle(p).fontSize) / 16 * 100),
+    });
+    if (document.title != title) {
+      document.title = title;
+    }
+  };
+  say();
+  setInterval(say, 50);
+</script>

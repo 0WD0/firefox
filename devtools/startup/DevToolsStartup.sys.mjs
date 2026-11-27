@@ -205,7 +205,8 @@ ChromeUtils.defineLazyGetter(lazy, "KeyShortcuts", function () {
     });
   }
 
-  if (lazy.ProfilerMenuButton.isInNavbar()) {
+  // GeckoView has no toolbars to have the button in.
+  if (!AppConstants.MOZ_GECKOVIEW && lazy.ProfilerMenuButton.isInNavbar()) {
     shortcuts.push(...getProfilerKeyShortcuts());
   }
 
@@ -596,13 +597,17 @@ export class DevToolsStartup {
       return;
     }
 
-    this.hookWindow(window);
+    // GeckoView's windows are its embedder's, whose keys they are, without
+    // menus or toolbars.
+    if (!AppConstants.MOZ_GECKOVIEW) {
+      this.hookWindow(window);
 
-    // This listener is called for all Firefox windows, but we want to execute some code
-    // only once.
-    if (!this._firstWindowReadyReceived) {
-      this.onFirstWindowReady(window);
-      this._firstWindowReadyReceived = true;
+      // This listener is called for all Firefox windows, but we want to execute some code
+      // only once.
+      if (!this._firstWindowReadyReceived) {
+        this.onFirstWindowReady(window);
+        this._firstWindowReadyReceived = true;
+      }
     }
 
     JsonView.initialize();
@@ -849,6 +854,11 @@ export class DevToolsStartup {
     // button isn't enabled yet. This will allow the front-end to turn on the
     // popup for our users, regardless of if the feature is enabled by default.
     this.initializeProfilerWebChannel();
+
+    // GeckoView has no toolbars to have the button in.
+    if (AppConstants.MOZ_GECKOVIEW) {
+      return;
+    }
 
     if (isPopupFeatureFlagEnabled) {
       // Initialize the CustomizableUI widget.

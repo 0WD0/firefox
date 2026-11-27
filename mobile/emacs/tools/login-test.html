@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>{}</title>
+<style>
+  body { margin: 0; }
+  input, button { position: absolute; left: 20px; width: 300px; height: 30px; }
+  #user { top: 20px; } #pass { top: 70px; } #go { top: 120px; }
+</style>
+<form action="login-test.html">
+  <input id="user" name="user" autocomplete="username">
+  <input id="pass" name="pass" type="password" autocomplete="current-password">
+  <button id="go">Sign in</button>
+</form>
+<script>
+  // What the fields hold, for the test to read in the title.
+  setInterval(() => {
+    document.title = JSON.stringify({
+      user: user.value, pass: pass.value.length,
+      loads: +(sessionStorage.loads ??= 0),
+    });
+  }, 100);
+  sessionStorage.loads = +(sessionStorage.loads ?? -1) + 1;
+</script>

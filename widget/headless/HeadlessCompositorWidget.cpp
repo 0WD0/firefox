@@ -5,6 +5,10 @@
 #include "HeadlessCompositorWidget.h"
 
 #include "VsyncDispatcher.h"
+#include "gfxPlatform.h"
+#ifdef MOZ_HOST_FRAMES
+#  include "mozilla/widget/HostFrames.h"
+#endif
 #include "mozilla/widget/PlatformWidgetTypes.h"
 
 namespace mozilla {
@@ -26,6 +30,15 @@ void HeadlessCompositorWidget::ObserveVsync(VsyncObserver* aObserver) {
 }
 
 nsIWidget* HeadlessCompositorWidget::RealWidget() { return mWidget; }
+
+#ifdef MOZ_HOST_FRAMES
+layers::NativeLayerRoot* HeadlessCompositorWidget::GetNativeLayerRoot() {
+  if (!mNativeLayerRoot && gfxPlatform::HostPresentsFrames()) {
+    mNativeLayerRoot = new HostNativeLayerRoot(mWidget->HostView());
+  }
+  return mNativeLayerRoot;
+}
+#endif
 
 void HeadlessCompositorWidget::NotifyClientSizeChanged(
     const LayoutDeviceIntSize& aClientSize) {

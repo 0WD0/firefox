@@ -48,11 +48,6 @@ ChromeUtils.defineESModuleGetters(lazy, {
 });
 loader.lazyRequireGetter(
   lazy,
-  "ResponsiveUIManager",
-  "resource://devtools/client/responsive/manager.js"
-);
-loader.lazyRequireGetter(
-  lazy,
   "openContentLink",
   "resource://devtools/client/shared/link.js",
   true
@@ -1465,7 +1460,7 @@ export class StyleEditorUI extends EventEmitter {
         if (rule.type == "media" && !rule.matches) {
           cond.classList.add("media-condition-unmatched");
         }
-        if (this.#commands.descriptorFront.isLocalTab) {
+        if (this.#toolbox.canLaunchResponsiveMode) {
           this.#setConditionContents(cond, rule.conditionText, rule.type);
         } else {
           cond.textContent = rule.conditionText;
@@ -1572,17 +1567,8 @@ export class StyleEditorUI extends EventEmitter {
    *         Object with width or/and height properties.
    */
   async #launchResponsiveMode(options = {}) {
-    const tab = this.#commands.descriptorFront.localTab;
-    const win = tab.ownerDocument.defaultView;
-
-    await lazy.ResponsiveUIManager.openIfNeeded(win, tab, {
-      trigger: "style_editor",
-    });
+    await this.#toolbox.launchResponsiveMode(options);
     this.emit("responsive-mode-opened");
-
-    lazy.ResponsiveUIManager.getResponsiveUIForTab(tab).setViewportSize(
-      options
-    );
   }
 
   /**

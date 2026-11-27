@@ -865,6 +865,7 @@ bool ContentCacheInParent::HandleQueryContentEvent(
           aEvent.mReply->mOffsetAndData.emplace(
               0u, EmptyString(), OffsetAndDataFor::SelectedString);
         }
+        aEvent.mReply->mReversed = mSelection->Reversed();
       }
       aEvent.mReply->mWritingMode = mSelection->mWritingMode;
       MOZ_LOG(sContentCacheLog, LogLevel::Info,

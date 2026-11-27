@@ -62,7 +62,8 @@ function remove() {
  * @return {boolean}
  */
 function isInNavbar() {
-  if (AppConstants.MOZ_APP_NAME == "thunderbird") {
+  // GeckoView has no toolbars to have the button in.
+  if (AppConstants.MOZ_APP_NAME == "thunderbird" || AppConstants.MOZ_GECKOVIEW) {
     return false;
   }
 

@@ -11,6 +11,7 @@ DIRS += [
 
 DevToolsModules(
     "constants.js",
+    "embedder.js",
     "index.js",
     "manager.js",
     "reducers.js",

@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+"""Run the tests of gecko.el, each NAME-test.el here, and say how they went.
+
+    test [--out DIRECTORY] [NAME...]
+
+Without names it runs them all.  Each runs in a compositor of its own, as
+frames/check.py has it, and leaves its files in DIRECTORY/NAME, by default
+under $XDG_CACHE_HOME/gecko-emacs/test: see gecko-test.el for what they
+are.  The Gecko is the one mobile/emacs/tools/mach built if there is one,
+else gecko-emacs on PATH; the Emacs is wdoom, on a snapshot of the
+monorepo as it is, which wdoom-prepare makes first, with state of its own.
+"""
+
+import argparse, http.server, os, shutil, subprocess, sys, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "../../../.."))
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                     "gecko-emacs")
+
+# What a test needs other than its page NAME-test.html from a file: "page",
+# another page; "http", the page from a server, as Gecko keeps some things
+# from files; "weston", the compositor with the touchscreen; "sound", the
+# user's sound server, which the compositor's own runtime directory hides.
+TESTS = {
+    "code": {},
+    "commands": {"http": True},
+    "devtools": {"http": True},
+    "menu": {"http": True},
+    "download": {"http": True},
+    "embark": {"page": "history-test.html", "http": True},
+    "history": {"http": True},
+    "hover": {"page": "menu-test.html", "http": True},
+    "input": {},
+    "login": {"http": True},
+    "pages": {},
+    "responsive": {},
+    "permission": {"http": True},
+    "picture": {},
+    "prompt": {},
+    "screen": {},
+    "sleep": {"sound": True},
+    "visits": {"page": "history-test.html", "http": True},
+    "zoom": {"http": True},
+    "touch": {"page": "input-test.html", "weston": True},
+}
+
+parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+parser.add_argument("--out", default=os.path.join(CACHE, "test"))
+parser.add_argument("--seconds", type=float, default=300,
+                    help="how long a test may take")
+parser.add_argument("names", nargs="*", metavar="NAME", help=", ".join(TESTS))
+arguments = parser.parse_args()
+names = arguments.names or list(TESTS)
+if unknown := [name for name in names if name not in TESTS]:
+    parser.error(f"no test {', '.join(unknown)}")
+
+env = dict(os.environ)
+built = os.path.join(CACHE, "src/obj-emacs/dist/bin")
+if os.path.exists(os.path.join(built, "gecko-emacs")):
+    env["PATH"] = built + os.pathsep + env["PATH"]
+env["HOST_LOAD_PATH"] = HERE
+WDOOM = os.path.join(ROOT, "wdoom/bin/wdoom")
+subprocess.run([WDOOM + "-prepare"], check=True, capture_output=True)
+
+server = None
+if any(TESTS[name].get("http") for name in names):
+    class handler(http.server.SimpleHTTPRequestHandler):
+        # Gecko takes up a download where it stopped only from such a server.
+        protocol_version = "HTTP/1.1"
+
+        def __init__(self, *arguments):
+            super().__init__(*arguments, directory=HERE)
+
+        def log_message(self, *_):
+            pass
+
+        # For the downloads: a file is one to save if asked for with
+        # ?attach, and slow.bin comes slowly, from where a range says.
+        # For the icons: a picture asked for with ?late comes late.
+        def end_headers(self):
+            if self.path.endswith("?attach"):
+                self.send_header("Content-Disposition", "attachment")
+            super().end_headers()
+
+        def do_GET(self):
+            if self.path.endswith(".png?late"):
+                time.sleep(3)
+            if self.path != "/slow.bin":
+                return super().do_GET()
+            size, piece = 4 << 20, 64 << 10
+            start = int((self.headers.get("Range") or "bytes=0-")[6:].split("-")[0])
+            self.send_response(206 if start else 200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(size - start))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("ETag", '"slow"')
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{size - 1}/{size}")
+            self.end_headers()
+            try:
+                for _ in range(start, size, piece):
+                    self.wfile.write(bytes(min(piece, size - _)))
+                    time.sleep(0.1)
+            except OSError:
+                pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+failed = []
+for name in names:
+    test = TESTS[name]
+    out = os.path.join(arguments.out, name)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(os.path.join(out, "tmp"))
+    page = test.get("page", f"{name}-test.html")
+    url = (f"http://localhost:{server.server_address[1]}/{page}" if test.get("http")
+           else f"file://{HERE}/{page}")
+    run = subprocess.run(
+        [sys.executable, os.path.join(HERE, "frames/check.py"), out, "emacs",
+         WDOOM, url, str(arguments.seconds),
+         f'(load "{HERE}/{name}-test.el")'],
+        # What the Emacs and its Gecko keep while they run, the browser
+        # profile and wdoom's state among it, goes with the next run of the
+        # test.
+        env=dict(env, TMPDIR=os.path.join(out, "tmp"),
+                 WDOOM_STATE_DIR=os.path.join(out, "tmp", "state"),
+                 **({"CHECK_COMPOSITOR": "weston"} if test.get("weston") else {}),
+                 **({"GECKO_PULSE_SERVER": f"unix:{os.environ['XDG_RUNTIME_DIR']}/pulse/native"}
+                    if test.get("sound") else {})),
+        capture_output=True, text=True)
+    try:
+        results = open(os.path.join(out, "results")).read().splitlines()
+    except FileNotFoundError:
+        results = []
+    ok = sum(line.startswith("ok ") for line in results)
+    fails = [line for line in results if line.startswith("FAIL")]
+    finished = bool(results) and results[-1].startswith("done:")
+    if fails or not finished:
+        failed.append(name)
+    print(f"{name:11}{ok:4} ok" + (f", {len(fails)} failed" if fails else "")
+          + ("" if finished else ", did not finish") + ("" if not fails and finished else f"  {out}"),
+          flush=True)
+    for line in fails:
+        print("  " + line)
+    if not finished:
+        print("  " + (run.stdout + run.stderr).strip().replace("\n", "\n  "))
+sys.exit(1 if failed else 0)

@@ -3343,6 +3343,9 @@ void nsFocusManager::UpdateCaret(bool aMoveCaretToFocus, bool aUpdateVisibility,
   if (!presShell) {
     return;
   }
+  if (RefPtr<nsCaret> caret = presShell->GetOriginalCaret()) {
+    browseWithCaret |= caret->IsBrowsing();
+  }
 
   // If this is an editable document which isn't contentEditable, or a
   // contentEditable document and the node to focus is contentEditable,
