@@ -2646,7 +2646,7 @@
 # Bug 2037346
 - name: docshell.shistory.restoreSubframesOnReload
   type: bool
-  value: @IS_NOT_NIGHTLY_BUILD@
+  value: false
   mirror: always
 
 #---------------------------------------------------------------------------
@@ -4136,7 +4136,7 @@
 # Enable mutiple import maps.
 - name: dom.multiple_import_maps.enabled
   type: bool
-  value: @IS_NIGHTLY_BUILD@
+  value: true
   mirror: always
 
 # Limit of navigations initiated by content in a time span per
@@ -5866,12 +5866,6 @@
 - name: dom.user_activation.transient.timeout
   type: uint32_t
   value: 5000
-  mirror: always
-
-# Whether to treat the clicks on scrollbars as user interaction with web content.
-- name: dom.user_activation.ignore_scrollbars
-  type: bool
-  value: true
   mirror: always
 
 # Whether to shim a Components object on untrusted windows.
@@ -7700,6 +7694,14 @@
   value: true
   mirror: always
 
+#ifdef MOZ_WIDGET_ANDROID
+# Enable GPU-process readback for ImageReader video in remote canvas drawImage.
+- name: gfx.canvas.remote.use-draw-image-fast-path-aimage-reader
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+#endif
+
 #ifdef XP_WIN
 - name: gfx.canvas.remote.use-draw-image-fast-path-d3d
   type: RelaxedAtomicBool
@@ -9210,9 +9212,9 @@
   value: false
   mirror: always
 
-- name: gfx.remote-texture.recycle.disabled
+- name: gfx.remote-texture.recycle.enabled
   type: RelaxedAtomicBool
-  value: false
+  value: true
   mirror: always
 
 - name: gfx.remote-texture.wait-owner-at-image-host
@@ -13972,6 +13974,15 @@
   value: true
   mirror: always
 
+# Whether the end of a video frame in fragmented MP4 is set to the start of the
+# next frame in presentation order when that frame comes in a later fragment or
+# append: the frame is extended to it, or cut back when a new frame starts
+# inside it. Used by the MP4 parser and by the MSE track buffer.
+- name: media.mp4.frame-ends-across-fragments.enabled
+  type: RelaxedAtomicBool
+  value: true
+  mirror: always
+
 # Error/warning handling, Decoder Doctor.
 #
 # Set to true to force demux/decode warnings to be treated as errors.
@@ -14426,6 +14437,15 @@
 - name: media.mediacontrol.eligible.media.duration.s
   type: AtomicFloat
   value: 3.0f
+  mirror: always
+
+# If this pref is on, a page that plays audio only through the Web Audio API
+# can activate media control, which otherwise requires an HTMLMediaElement.
+# The condition under which that should happen is still being specified, see
+# https://github.com/w3c/mediasession/issues/378.
+- name: media.mediacontrol.webaudio.activation.enabled
+  type: bool
+  value: @IS_NIGHTLY_BUILD@
   mirror: always
 
 # Encoder creation strategy for WebRTC
@@ -16599,10 +16619,20 @@
   mirror: always
 
 # Similar to network.http.http2.ping-timeout, but this is used when the
-# Http/2 connection is connected to the TRR server.
+# Http/2 connection is connected to the TRR server. Also used as the
+# no-input timeout of network.trr.http3_stall_detection.enabled.
 - name: network.trr.ping_timeout
   type: RelaxedAtomicUint32
   value: 3000
+  mirror: always
+
+# When true, an established HTTP/3 connection to the TRR server that has
+# requests outstanding but receives no packets for network.trr.ping_timeout
+# is treated as dead: HTTP/3 is excluded for the server and the requests are
+# restarted, which sends them over HTTP/2.
+- name: network.trr.http3_stall_detection.enabled
+  type: RelaxedAtomicBool
+  value: true
   mirror: always
 
 # The timeout of the TRR confirmation request
@@ -20789,11 +20819,7 @@
 # When true, right-clicking selects the word/link under the cursor.
 - name: ui.mouse.right_click.select_under_cursor
   type: bool
-#ifdef XP_MACOSX
-  value: @IS_NIGHTLY_BUILD@
-#else
-  value: false
-#endif
+  value: @IS_XP_MACOSX@
   mirror: always
 
 # When true, right-clicking selects the word under the cursor in editable
@@ -21603,6 +21629,14 @@
 # Use native D&D session type on Wayland instead of Gtk.
 # Recently disabled due compositor bugs (Bug 2046911).
 - name: widget.wayland.native-data-session
+  type: bool
+  value: false
+  mirror: once
+
+# Use native D&D popups with layered rendering.
+# Recently disabled due Mutter compositor bug
+# https://gitlab.gnome.org/GNOME/mutter/-/work_items/5207
+- name: widget.wayland.native-dnd-popups
   type: bool
   value: false
   mirror: once

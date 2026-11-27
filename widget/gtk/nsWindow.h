@@ -566,6 +566,11 @@ class nsWindow : public nsIWidget {
   virtual void DisableVSyncSource() {}
   virtual void WatchHiddenVSyncSource() {}
 
+  virtual bool IsFullscreenSupported() { return true; };
+
+  virtual void StartWindowDrag(int aX, int aY, int aTime);
+  virtual void ResizeWindowDrag(GdkWindowEdge aEdge, GdkEventButton* aEvent);
+
   // event handling code
   void DispatchActivateEvent(void);
   void DispatchDeactivateEvent(void);
@@ -626,8 +631,6 @@ class nsWindow : public nsIWidget {
 
   void CreateAndPutGdkScrollEvent(mozilla::LayoutDeviceIntPoint aPoint,
                                   double aDeltaX, double aDeltaY);
-
-  bool IsFullscreenSupported();
 
   nsCString mGtkWindowAppClass;
   nsCString mGtkWindowAppName;
@@ -794,6 +797,11 @@ class nsWindow : public nsIWidget {
   // If we're waiting for session restore, don't fiddle with window
   // size/focus etc.
   bool mWaitingToSessionRestore : 1;
+
+  // Set together with mWaitingToSessionRestore and kept until session restore
+  // finishes, so that a window shown while it runs, which is a restored one,
+  // neither uses the launch activation token nor requests activation.
+  bool mWaitingToFocusRestore : 1;
 
   // all of our DND stuff
   void InitDragEvent(mozilla::WidgetDragEvent& aEvent);

@@ -2305,7 +2305,11 @@ void Element::GetAttrAssociatedElementsForBindings(
 
   auto& [_, cachedAttrElements] =
       ExtendedDOMSlots()->mAttrElementsMap.LookupOrInsert(aAttr);
-  if (elements && elements == cachedAttrElements) {
+  // aUseCachedValue is null when the binding has no cached attr-associated
+  // elements object for this JS world yet, even if another world filled
+  // cachedAttrElements. In that case we must return the freshly computed
+  // elements below rather than signalling a cache hit.
+  if (aUseCachedValue && elements && elements == cachedAttrElements) {
     // 2. If the contents of elements is equal to the contents of this's cached
     // attr-associated elements, then return this's cached attr-associated
     // elements object.
@@ -4735,6 +4739,16 @@ void Element::GetEventTargetParentForLinks(EventChainPreVisitor& aVisitor) {
   // Optimisation: return early if this event doesn't interest us.
   // IMPORTANT: this switch and the switch below it must be kept in sync!
   switch (aVisitor.mEvent->mMessage) {
+    // These must match the early-return switch in PostHandleEventForLinks.
+    case eMouseDown:
+    case ePointerClick:
+    case ePointerAuxClick:
+    case eLegacyDOMActivate:
+    case eKeyPress:
+      // Don't check CheckHandleEventForLinksPrecondition here, listeners may
+      // still make us a link.
+      aVisitor.mWantsPostHandleEvent = true;
+      return;
     case eMouseOver:
     case eFocus:
     case eMouseOut:

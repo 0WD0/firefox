@@ -17,12 +17,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import mozilla.components.compose.base.theme.Theme
+import mozilla.components.support.utils.CertificateDetails
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mozilla.fenix.R
-import org.mozilla.fenix.settings.trustpanel.store.CertificateDetails
 import org.mozilla.fenix.theme.FirefoxTheme
 import org.robolectric.annotation.Config
 
@@ -72,8 +72,16 @@ class CertificateIssuedToTest {
     }
 
     @Test
-    fun `GIVEN all subject fields are missing THEN nothing is shown`() {
+    fun `GIVEN only a common name THEN the common name is shown`() {
         setCertificateIssuedTo(CertificateDetails(subjectCommonName = "example.com"))
+
+        composeTestRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText("example.com", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun `GIVEN all subject fields including the common name are missing THEN nothing is shown`() {
+        setCertificateIssuedTo(CertificateDetails(issuerCommonName = "R13"))
 
         composeTestRule.onRoot(useUnmergedTree = true).onChildren().assertCountEquals(0)
     }

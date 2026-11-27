@@ -36,6 +36,9 @@ ChromeUtils.defineESModuleGetters(lazy, {
   AIWindowUI:
     // eslint-disable-next-line mozilla/no-browser-refs-in-toolkit
     "moz-src:///browser/components/aiwindow/ui/modules/AIWindowUI.sys.mjs",
+  AutoTabGrouping:
+    // eslint-disable-next-line mozilla/no-browser-refs-in-toolkit
+    "moz-src:///browser/components/aiwindow/ui/modules/AutoTabGrouping.sys.mjs",
   CustomIconManager:
     // eslint-disable-next-line mozilla/no-browser-refs-in-toolkit
     "moz-src:///browser/components/shell/CustomIconManager.sys.mjs",
@@ -941,7 +944,11 @@ export const SpecialMessageActions = {
           gBrowser.getTabForBrowser(browser)
             ? browser
             : gBrowser.selectedBrowser,
-          Services.urlFormatter.formatURL(action.data.args)
+          Services.urlFormatter.formatURL(action.data.args),
+          {
+            titleL10nId: action.data.title,
+            hideActions: action.data.hideActions,
+          }
         );
         break;
       }
@@ -1254,7 +1261,7 @@ export const SpecialMessageActions = {
         break;
       }
       case "OPEN_ORGANIZE_TABS_PANEL":
-        lazy.AIWindowUI.toggleGroupTabsPanel(window, {
+        lazy.AutoTabGrouping.toggleGroupTabsPanel(window, {
           source: action.data?.source ?? "message",
         });
         break;

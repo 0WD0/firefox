@@ -8,7 +8,7 @@
 # documentation and how to modify this file.
 repo: mozilla-central
 created_at: '2021-10-14T12:50:40.073465'
-updated_at: '2026-11-09T04:27:33.756124+00:00'
+updated_at: '2026-11-23T03:56:56.319645+00:00'
 export:
   path: ./docs/mots/index.md
   format: md
@@ -214,8 +214,7 @@ people:
     bmo_id: 478411
     name: Byron Campen
     nick: bwc
-  - &bytesized
-    bmo_id: 563604
+  - bmo_id: 563604
     name: Robin Steuber
     nick: bytesized
   - &calixte
@@ -233,8 +232,7 @@ people:
     bmo_id: 525693
     name: Nazım Can Altınova
     nick: canova
-  - &cdupuis
-    bmo_id: 760375
+  - bmo_id: 760375
     name: Chris DuPuis
     nick: cdupuis
   - &charlie
@@ -2234,6 +2232,7 @@ modules:
       - *jld
       - *mccr8
       - *handyman
+      - *afranchuk
     machine_name: core_ipc
 
   - name: 'Core: JavaScript'
@@ -3788,23 +3787,29 @@ modules:
         meta:
           components:
             - Firefox::Address Bar
-          review_group: urlbar-reviewers
+          review_group: urlbar-reviewers-rotation
 
       - name: Application Update
         description: The application update services.
         includes:
           - toolkit/mozapps/update/**/*
         owners:
-          - *cdupuis
+          - *spohl
         peers:
-          - *bytesized
+          - *yannis
         machine_name: application_update
         meta:
+          components:
+            - Toolkit::Application Update
           owners_emeritus:
-            - Robin Steuber
-          peers_emeritus:
-            - Adam Gashlin
+            - Robert Strong
             - Molly Howell
+            - Robin Steuber
+            - Chris DuPuis
+          peers_emeritus:
+            - *mossop
+            - Brian Bondy
+            - Adam Gashlin
           review_group: application-update-reviewers
 
 
@@ -3847,7 +3852,7 @@ modules:
           components:
             - Firefox::Theme
             - Toolkit::Themes
-          review_group: desktop-theme-reviewers
+          review_group: desktop-theme-reviewers-rotation
         owners:
           - *dao
           - *hjones
@@ -3913,13 +3918,13 @@ modules:
           systems.
         includes:
           - browser/components/nimbus/**/*
-          - toolkit/components/normandy/**/*
           - toolkit/components/nimbus/**/*
         meta:
           owners_emeritus:
             - Michael Cooper
           peers_emeritus:
             - Daniel Thorn
+            - Gijs Kruitbosch
           components:
             - Firefox::Normandy
             - Firefox::Nimbus Desktop Client
@@ -3928,7 +3933,6 @@ modules:
         owners:
           - *beth
         peers:
-          - *Gijs
           - *emcminn
           - *charlie
           - *aminomancer
@@ -4183,7 +4187,7 @@ modules:
             - Firefox::Search
           peers_emeritus:
             - Michael de Boer
-          review_group: search-reviewers
+          review_group: search-reviewers-rotation
         owners:
           - *standard8
         peers:
@@ -4278,7 +4282,7 @@ modules:
         meta:
           components:
             - Firefox::Tabbed Browser
-          review_group: tabbrowser-reviewers
+          review_group: tabbrowser-reviewers-rotation
           peers_emeritus:
             - Jared Wein
             - Matthew N
@@ -4307,13 +4311,19 @@ modules:
             - Firefox::Installer
           review_group: browser-installer-reviewers
           owners_emeritus:
+            - Robert Strong
             - Molly Howell
+            - Chris DuPuis
           peers_emeritus:
+            - Benjamin Smedberg
+            - *jimm
+            - Brian Bondy
             - *agashlin
             - *nalexander
         owners:
-          - *cdupuis
-        peers: []
+          - *yannis
+        peers:
+          - *spohl
         machine_name: windows_installer
     machine_name: desktop_firefox
 
@@ -5081,5 +5091,5 @@ modules:
         - Ryan Tilder
       group: dev-platform
 hashes:
-  config: 2b093bf5501a7647a39a7cea050841049d733a89
-  export: 9bc58b52bffa670dbf61acfe0455d7d8cec862ab
+  config: 9d42ec3c8428a1b061bc10db19763aee4ca742d1
+  export: 3babfd93f376e24df32b5d7757453060d569f766

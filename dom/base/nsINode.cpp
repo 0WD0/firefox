@@ -58,6 +58,7 @@
 #include "mozilla/dom/HTMLDetailsElement.h"
 #include "mozilla/dom/HTMLDialogElement.h"
 #include "mozilla/dom/HTMLImageElement.h"
+#include "mozilla/dom/HTMLInputElement.h"
 #include "mozilla/dom/HTMLMediaElement.h"
 #include "mozilla/dom/HTMLSelectElement.h"
 #include "mozilla/dom/HTMLTemplateElement.h"
@@ -2038,6 +2039,7 @@ bool nsINode::DispatchEvent(Event& aEvent, CallerType aCallerType,
 }
 
 nsresult nsINode::PostHandleEvent(EventChainPostVisitor& /*aVisitor*/) {
+  MOZ_ASSERT_UNREACHABLE("Does not want PostHandleEvent");
   return NS_OK;
 }
 
@@ -4585,6 +4587,12 @@ already_AddRefed<nsINode> nsINode::CloneAndAdopt(
         // because the animations clone code relies on the target (that is,
         // `clone`) being connected already.
         clone->AsElement()->CloneAnimationsFrom(*aNode->AsElement());
+
+        if (auto* input = HTMLInputElement::FromNode(aNode);
+            input && input->CreateShadowTreeBeforeLayoutIfNeeded()) {
+          nsLayoutUtils::PostRestyleEvent(input, RestyleHint::RestyleSubtree(),
+                                          nsChangeHint(0));
+        }
 
         // Clone the Shadow DOM
         ShadowRoot* originalShadowRoot = aNode->AsElement()->GetShadowRoot();

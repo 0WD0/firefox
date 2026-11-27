@@ -98,13 +98,22 @@ export function useFramedWidgetMessages({ widget, src, iframeRef, onMessage }) {
  * for widget_errors, and with ("load_timeout", true) when widget_ready doesn't
  * arrive in time. So a frame can't flood telemetry, each load reports a
  * non-terminal reason once and nothing after its first terminal error. A
- * terminal error means the widget is unusable.
+ * terminal error means the widget is unusable. readyPayload is a new object
+ * for every widget_ready, including one from a reload inside the frame.
  *
  * @param {object} options - see useFramedWidgetMessages, without onMessage
  * @param {Function} options.onError - called with (reason, terminal)
- * @returns {{ready: boolean, variant: string|undefined}}
+ * @param {*} [options.reloadKey] - changes when the caller remounts the iframe
+ *   with the same src, which starts a new load just like a new src
+ * @returns {{ready: boolean, readyPayload: object|null, variant: string|undefined}}
  */
-export function useFramedWidgetReady({ widget, src, iframeRef, onError }) {
+export function useFramedWidgetReady({
+  widget,
+  src,
+  iframeRef,
+  onError,
+  reloadKey,
+}) {
   const [readyPayload, setReadyPayload] = useState(null);
   const ready = readyPayload !== null;
   const onErrorRef = useRef(onError);
@@ -116,7 +125,7 @@ export function useFramedWidgetReady({ widget, src, iframeRef, onError }) {
     setReadyPayload(null);
     reportedReasons.clear();
     failedRef.current = false;
-  }, [src, reportedReasons]);
+  }, [src, reloadKey, reportedReasons]);
 
   useEffect(() => {
     // Without a document there is nothing to wait for.
@@ -130,7 +139,7 @@ export function useFramedWidgetReady({ widget, src, iframeRef, onError }) {
       }
     }, FRAMED_WIDGET_LOAD_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [src, ready]);
+  }, [src, reloadKey, ready]);
 
   useFramedWidgetMessages({
     widget,
@@ -153,7 +162,11 @@ export function useFramedWidgetReady({ widget, src, iframeRef, onError }) {
     },
   });
 
-  return { ready, variant: resolveFrameVariant(widget, readyPayload?.variant) };
+  return {
+    ready,
+    readyPayload,
+    variant: resolveFrameVariant(widget, readyPayload?.variant),
+  };
 }
 
 /**

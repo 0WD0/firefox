@@ -4,10 +4,7 @@
 
 package mozilla.components.support.rusterrors
 
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import mozilla.appservices.errorsupport.RustComponentsErrorTelemetry
+import mozilla.appservices.errorsupport.reportError
 import mozilla.appservices.tracing.EventSink
 import mozilla.appservices.tracing.EventSinkSpecification
 import mozilla.appservices.tracing.EventTarget
@@ -16,7 +13,6 @@ import mozilla.appservices.tracing.TracingLevel
 import mozilla.appservices.tracing.registerEventSink
 import mozilla.components.concept.base.crash.Breadcrumb
 import mozilla.components.concept.base.crash.CrashReporting
-import mozilla.components.support.base.log.logger.Logger
 
 /**
  * Report a Rust component error
@@ -25,7 +21,7 @@ import mozilla.components.support.base.log.logger.Logger
  * InternalException.
  */
 fun reportRustError(typeName: String, exception: Throwable) {
-    RustComponentsErrorTelemetry.submitErrorPing(typeName, exception.toString())
+    reportError(typeName, exception.toString())
 }
 
 /**
@@ -40,34 +36,12 @@ public fun initializeRustErrors(crashReporter: CrashReporting) {
 }
 
 private class ErrorEventSink(val crashReporter: CrashReporting) : EventSink {
-    private val logger = Logger("RustErrors.ErrorEventSink")
-    private val json = Json { ignoreUnknownKeys = true }
-    private var reportedBreadcrumbFailure = false
-
     override fun onEvent(event: TracingEvent) {
         if (event.target == "app-services-error-reporter::breadcrumb") {
-            val fields =
-                try {
-                    json.decodeFromString<BreadcrumbFields>(event.fields)
-                } catch (e: SerializationException) {
-                    logger.error("Failed to decode breadcrumb: ${e} (fields: ${event.fields})")
-                    if (!reportedBreadcrumbFailure) {
-                        crashReporter.submitCaughtException(e)
-                        reportedBreadcrumbFailure = true
-                    }
-                    return
-                }
             // Ugly hack to prevent Sentry from redacting the breadcrumbs data
             // The Rust components are responsible for ensuring there's no PII in the breadcrumbs.
-            val message = fields.message.replace("Auth", "Ath").replace("auth", "ath")
+            val message = event.message.replace("Auth", "Ath").replace("auth", "ath")
             crashReporter.recordCrashBreadcrumb(Breadcrumb(message))
         }
     }
 }
-
-/**
- * Represents the JSON breadcrumbs data we get from the Rust world.
- *
- * Rust sends more fields, but we only use the message.
- */
-@Serializable data class BreadcrumbFields(val message: String)

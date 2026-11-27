@@ -132,7 +132,7 @@ int nr_ice_component_create(nr_ice_media_stream *stream, int component_id, nr_ic
     return(_status);
   }
 
-int nr_ice_component_destroy(nr_ice_component **componentp)
+void nr_ice_component_destroy(nr_ice_component **componentp)
   {
     nr_ice_component *component;
     nr_ice_socket *s1,*s2;
@@ -140,7 +140,7 @@ int nr_ice_component_destroy(nr_ice_component **componentp)
     nr_ice_pre_answer_request *r1,*r2;
 
     if(!componentp || !*componentp)
-      return(0);
+      return;
 
     component=*componentp;
     *componentp=0;
@@ -174,7 +174,6 @@ int nr_ice_component_destroy(nr_ice_component **componentp)
     }
 
     free(component);
-    return(0);
   }
 
 static int nr_ice_component_create_stun_server_ctx(nr_ice_component *component, nr_ice_socket *isock, nr_transport_addr *addr, char *lufrag, Data *pwd)
@@ -920,6 +919,7 @@ int nr_ice_component_take_from_pool(nr_ice_component *component,
           cand->type != RELAYED) {
         r_log(LOG_ICE, LOG_DEBUG, "ICE(%s)/STREAM(%s)/COMP(%d): dropping pre-gathered candidate %s because the stream is relay-only",
               component->ctx->label, component->stream->label, component->component_id, cand->label);
+        TAILQ_REMOVE(&cand->isock->candidates, cand, entry_sock);
         nr_ice_candidate_destroy(&cand);
         dropped = true;
         continue;
@@ -928,6 +928,7 @@ int nr_ice_component_take_from_pool(nr_ice_component *component,
       if (nr_ice_candidate_update_ice_servers(component->stream, cand)) {
         r_log(LOG_ICE, LOG_WARNING, "ICE(%s)/STREAM(%s)/COMP(%d): dropping pre-gathered candidate %s because the stream does not have its server",
               component->ctx->label, component->stream->label, component->component_id, cand->label);
+        TAILQ_REMOVE(&cand->isock->candidates, cand, entry_sock);
         nr_ice_candidate_destroy(&cand);
         dropped = true;
         continue;
