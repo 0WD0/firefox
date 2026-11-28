@@ -174,7 +174,7 @@ export class EmacsAccount {
   }
 
   #state() {
-    const { status, email, syncing, lastSync } = lazy.UIState.get();
+    const { status, email, uid, syncing, lastSync } = lazy.UIState.get();
     const state = {
       status,
       syncing: !!syncing,
@@ -183,6 +183,9 @@ export class EmacsAccount {
     };
     if (email) {
       state.email = email;
+    }
+    if (uid) {
+      state.uid = uid;
     }
     if (lastSync) {
       state.lastSync = lastSync.getTime();

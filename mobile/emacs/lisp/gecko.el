@@ -1396,13 +1396,16 @@ Functions of the event's arguments, called in the page's buffer; see
 ;;;; The channel
 
 (defun gecko--request (event data function)
-  "Send Gecko's runtime the GeckoView EVENT with DATA.
+  "Send Gecko's runtime the GeckoView EVENT with DATA and return its callback ID.
 FUNCTION gets the answer and whether it is a success."
   (unless (process-live-p gecko--connection)
     (user-error "Gecko is not running"))
-  (puthash (cl-incf gecko--last-callback) function gecko--callbacks)
-  (gecko--send `((t . "event") (d . "") (e . ,event) (data . ,data)
-                 (cb . ,gecko--last-callback))))
+  (let ((id (cl-incf gecko--last-callback)))
+    (puthash id function gecko--callbacks)
+    (condition-case err
+        (gecko--send `((t . "event") (d . "") (e . ,event) (data . ,data) (cb . ,id)))
+      (error (remhash id gecko--callbacks) (signal (car err) (cdr err))))
+    id))
 
 (defun gecko--answer (callback data)
   "Give Gecko's CALLBACK the answer DATA."
@@ -1443,8 +1446,9 @@ for; elsewhere it goes in front.")
       ("reply"
        (let* ((number (gethash "cb" message))
               (function (gethash number gecko--callbacks)))
-         (remhash number gecko--callbacks)
-         (funcall function data (eq (gethash "ok" message) t))))
+         (when function
+           (remhash number gecko--callbacks)
+           (funcall function data (eq (gethash "ok" message) t)))))
       ("event"
        (gecko--receive-event (gethash "e" message) page data message)))))
 
@@ -1719,6 +1723,7 @@ Gecko keeps its browser profile in PROFILE, by default a throwaway one."
       (set-process-sentinel process #'ignore)
       (delete-process process)))
   (run-hooks 'gecko--quit-hook)
+  (clrhash gecko--callbacks)
   (when gecko--sockets
     (delete-directory gecko--sockets t))
   (setq gecko--connection nil gecko--processes nil
@@ -1744,6 +1749,7 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-permissions)
 (require 'gecko-logins)
 (require 'gecko-account)
+(require 'gecko-share)
 (require 'gecko-webauthn)
 (require 'gecko-extensions)
 (require 'gecko-video)
@@ -1755,7 +1761,9 @@ arguments of `browse-url-browser-function'."
 (require 'gecko-menu)
 (with-eval-after-load 'embark
   (require 'gecko-embark))
-;; The lists that are Appkit's.
+;; One App owns the account even when no history Surface is open.
+(when (require 'appkit-app nil t)
+  (require 'gecko-app))
 (when (require 'appkit-directory nil t)
   (require 'gecko-history))
 
