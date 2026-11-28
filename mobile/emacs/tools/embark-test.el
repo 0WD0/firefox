@@ -30,6 +30,12 @@
   (pcase-let ((`(,type . ,target) (gecko-embark--refine 'gecko-url url)))
     (list type (replace-regexp-in-string ":[0-9]+" "" target))))
 
+(defun embark-test--keys (type action)
+  "Return the keys Embark displays for ACTION on a target of TYPE."
+  (let ((map (embark--action-keymap type nil)))
+    (cl-loop for (_ _ command _ key) in (car (embark--formatted-bindings map))
+             when (eq command action) collect key)))
+
 (defun embark-test--tab (url title)
   "Describe the URL, TITLE and privacy an action would send."
   (list (replace-regexp-in-string ":[0-9]+/" "/" url) title gecko--private))
@@ -52,15 +58,19 @@
      ((embark-test--is embark-test--url)
       . (gecko-page "*gecko: Quokka almanac*"))
      ((plist-get (car (embark--targets)) :type) . gecko-page)
-     ((lookup-key gecko-embark-url-map [gecko-forget]) . gecko-forget)
-     ((lookup-key gecko-embark-page-map [gecko-sleep]) . gecko-sleep)
+     ((embark-test--keys 'gecko-page 'gecko-sleep) . ("s"))
+     ((embark-test--keys 'gecko-url 'gecko-forget) . ("k"))
+     ((embark-test--keys 'gecko-bookmark 'gecko-remove-bookmark) . ("u"))
+     ((embark-test--keys 'gecko-download 'gecko-download-pause) . ("p"))
      ;; The target page supplies its URL, title and privacy, even if
      ;; Embark's action runs in a different page.
      ((let ((gecko--private t))
         (embark-test--sent
-         (lookup-key gecko-embark-page-map [gecko-page-send-to-device])
+         (keymap-lookup gecko-embark-page-map "t")
          (buffer-name (gecko-test-buffer))))
       . ("http://localhost/history-test.html" "Quokka almanac" nil))))
+   ((gecko-test-feed-string (kbd "C-; l"))
+    (((equal (current-kill 0) (concat embark-test--url "?more")) . t)))
    ((kill-buffer (gecko-test-buffer))
     (((embark-test--offered "quok")
       . ((history "Quokka almanac") (history "Quokka almanac")))
@@ -78,7 +88,7 @@
       . ((history "Quokka almanac") (bookmark "Macropods")))
      ((let ((gecko--private t))
         (embark-test--sent
-         (lookup-key gecko-embark-bookmark-map [gecko-send-url-to-device])
+         (keymap-lookup gecko-embark-bookmark-map "t")
          embark-test--url))
       . ("http://localhost/history-test.html" "Macropods" nil))))
    ((gecko-remove-bookmark embark-test--url)

@@ -26,10 +26,6 @@
 ;; history the address of the line, and in the list of downloads the
 ;; download of the line, with `gecko-embark-download-map'.
 ;;
-;; But for the action RET does, these maps bind no keys: the actions are
-;; under events named for them, so that Embark lists them and its help
-;; chooses among them, and the user binds keys in the maps.
-;;
 ;; Loading `gecko' loads this once Embark is there.
 
 ;;; Code:
@@ -66,47 +62,53 @@
   (let ((gecko--private nil))
     (gecko-send-tab-to-device url (gecko--place-title url))))
 
-(defun gecko-embark--map (parent default &rest actions)
-  "Return a keymap after PARENT where RET does DEFAULT, with ACTIONS.
-Each of ACTIONS is under the event of its own name."
-  (let ((map (make-sparse-keymap)))
-    (set-keymap-parent map parent)
-    (keymap-set map "RET" default)
-    (dolist (action actions)
-      (define-key map (vector action) action))
-    map))
+(defvar-keymap gecko-embark-url-map
+  :doc "Embark's actions on an address of Gecko's history, or one typed."
+  :parent embark-url-map
+  "RET" #'gecko-browse
+  "g" #'gecko-open
+  "n" #'gecko-browse
+  "N" #'gecko-browse-background
+  "o" #'gecko-browse-other-window
+  "f" #'gecko-browse-other-frame
+  "D" #'gecko-download
+  "t" #'gecko-send-url-to-device
+  "m" #'gecko-bookmark
+  "k" #'gecko-forget
+  "K" #'gecko-forget-site
+  "c" #'gecko-copy-title
+  "l" #'gecko-copy-org-link)
 
-(defvar gecko-embark-url-map
-  (gecko-embark--map embark-url-map #'gecko-browse
-                     #'gecko-open #'gecko-browse #'gecko-browse-other-window
-                     #'gecko-browse-other-frame #'gecko-browse-background
-                     #'gecko-download #'gecko-send-url-to-device
-                     #'gecko-bookmark #'gecko-forget #'gecko-forget-site
-                     #'gecko-copy-title #'gecko-copy-org-link)
-  "Embark's actions on an address of Gecko's history, or one typed.")
+(defvar-keymap gecko-embark-bookmark-map
+  :doc "Embark's actions on a Gecko bookmark.  `gecko-bookmark' edits its title."
+  :parent gecko-embark-url-map
+  "RET" #'gecko-browse
+  "u" #'gecko-remove-bookmark)
 
-(defvar gecko-embark-bookmark-map
-  (gecko-embark--map gecko-embark-url-map #'gecko-browse
-                     #'gecko-remove-bookmark)
-  "Embark's actions on a bookmark of Gecko's.
-`gecko-bookmark' gives it another title.")
+(defvar-keymap gecko-embark-page-map
+  :doc "Embark's actions on an open page, which is its buffer."
+  :parent embark-buffer-map
+  "RET" #'switch-to-buffer
+  "f" #'switch-to-buffer-other-frame
+  "s" #'gecko-sleep
+  "m" #'gecko-page-bookmark
+  "l" #'gecko-page-copy-url
+  "t" #'gecko-page-send-to-device)
 
-(defvar gecko-embark-page-map
-  (gecko-embark--map embark-buffer-map #'switch-to-buffer
-                     #'switch-to-buffer-other-frame
-                     #'gecko-sleep #'gecko-page-bookmark #'gecko-page-copy-url
-                     #'gecko-page-send-to-device)
-  "Embark's actions on an open page, which is its buffer.")
-
-(defvar gecko-embark-download-map
-  (gecko-embark--map embark-general-map #'gecko-download-open
-                     #'gecko-download-open #'gecko-download-open-externally
-                     #'gecko-download-dired #'gecko-download-copy-url
-                     #'gecko-download-pause #'gecko-download-resume
-                     #'gecko-download-cancel #'gecko-download-unblock
-                     #'gecko-download-delete-file #'gecko-download-remove)
-  "Embark's actions on a download, a line of the list of Gecko's.
-They act on the download of the line.")
+(defvar-keymap gecko-embark-download-map
+  :doc "Embark's actions on the download at point in Gecko's download list."
+  :parent embark-general-map
+  "RET" #'gecko-download-open
+  "o" #'gecko-download-open
+  "x" #'gecko-download-open-externally
+  "j" #'gecko-download-dired
+  "l" #'gecko-download-copy-url
+  "p" #'gecko-download-pause
+  "r" #'gecko-download-resume
+  "c" #'gecko-download-cancel
+  "u" #'gecko-download-unblock
+  "D" #'gecko-download-delete-file
+  "k" #'gecko-download-remove)
 
 (defun gecko-embark-target-download ()
   "Return the download of the list's line as a target of Embark's."
