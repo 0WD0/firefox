@@ -27,6 +27,7 @@ CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.
 # from files; "weston", the compositor with the touchscreen; "sound", the
 # user's sound server, which the compositor's own runtime directory hides.
 TESTS = {
+    "account": {"http": True},
     "code": {},
     "commands": {"http": True},
     "devtools": {"http": True},

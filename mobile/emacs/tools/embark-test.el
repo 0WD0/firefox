@@ -30,6 +30,17 @@
   (pcase-let ((`(,type . ,target) (gecko-embark--refine 'gecko-url url)))
     (list type (replace-regexp-in-string ":[0-9]+" "" target))))
 
+(defun embark-test--tab (url title)
+  "Describe the URL, TITLE and privacy an action would send."
+  (list (replace-regexp-in-string ":[0-9]+/" "/" url) title gecko--private))
+
+(defun embark-test--sent (action &optional target)
+  "Return the tab ACTION would send, acting on TARGET or interactively."
+  (advice-add 'gecko-send-tab-to-device :override #'embark-test--tab)
+  (unwind-protect
+      (if target (funcall action target) (call-interactively action))
+    (advice-remove 'gecko-send-tab-to-device #'embark-test--tab)))
+
 (gecko-test-run
  '(;; A page elsewhere than where the user is is a buffer to Embark, and an
    ;; address of the history an address.
@@ -42,7 +53,14 @@
       . (gecko-page "*gecko: Quokka almanac*"))
      ((plist-get (car (embark--targets)) :type) . gecko-page)
      ((lookup-key gecko-embark-url-map [gecko-forget]) . gecko-forget)
-     ((lookup-key gecko-embark-page-map [gecko-sleep]) . gecko-sleep)))
+     ((lookup-key gecko-embark-page-map [gecko-sleep]) . gecko-sleep)
+     ;; The target page supplies its URL, title and privacy, even if
+     ;; Embark's action runs in a different page.
+     ((let ((gecko--private t))
+        (embark-test--sent
+         (lookup-key gecko-embark-page-map [gecko-page-send-to-device])
+         (buffer-name (gecko-test-buffer))))
+      . ("http://localhost/history-test.html" "Quokka almanac" nil))))
    ((kill-buffer (gecko-test-buffer))
     (((embark-test--offered "quok")
       . ((history "Quokka almanac") (history "Quokka almanac")))
@@ -57,7 +75,12 @@
       . (gecko-bookmark "http://localhost/history-test.html"))))
    ((gecko-bookmark embark-test--url "Macropods")
     (((embark-test--offered "history-test")
-      . ((history "Quokka almanac") (bookmark "Macropods")))))
+      . ((history "Quokka almanac") (bookmark "Macropods")))
+     ((let ((gecko--private t))
+        (embark-test--sent
+         (lookup-key gecko-embark-bookmark-map [gecko-send-url-to-device])
+         embark-test--url))
+      . ("http://localhost/history-test.html" "Macropods" nil))))
    ((gecko-remove-bookmark embark-test--url)
     (((embark-test--offered "history-test")
       . ((history "Quokka almanac") (history "Quokka almanac")))))
@@ -68,6 +91,17 @@
       . "[[http://localhost/history-test.html][Quokka almanac]]")))
    ((gecko-copy-title embark-test--url)
     (((current-kill 0) . "Quokka almanac")))
+   ;; M-x on a history row takes that visit without asking for its URL.
+   ((gecko-history)
+    (((and (derived-mode-p 'gecko-history-mode)
+           (progn (goto-char (point-min)) (search-forward "?more" nil t))
+           (equal (gecko-history--url) (concat embark-test--url "?more")))
+      . t)))
+   ((ignore)
+    (((embark-test--sent #'gecko-send-tab-to-device)
+      . ("http://localhost/history-test.html?more" "Quokka almanac" nil))))
+   ((progn (kill-buffer) (switch-to-buffer (gecko-test-buffer 2)))
+    (((eq (current-buffer) (gecko-test-buffer 2)) . t)))
    ;; It opens in another window, in the background and in a frame.
    ((gecko-browse-other-window embark-test--url)
     (((length (window-list)) . 2)

@@ -52,6 +52,20 @@
                         (buffer-local-value 'gecko--title (get-buffer page))))))
   (gecko-bookmark (buffer-local-value 'gecko--url (get-buffer page)) title))
 
+(defun gecko-page-send-to-device (page)
+  "Send PAGE, a Gecko page buffer or its name, to another device."
+  (interactive (list (read-buffer "Send page to device: " (current-buffer) t)))
+  (with-current-buffer (get-buffer page)
+    (gecko-send-tab-to-device gecko--url gecko--title)))
+
+(defun gecko-send-url-to-device (url)
+  "Send the address URL from Gecko's places to another device."
+  (interactive (list (completing-read "Send address to device: " #'gecko--url-table)))
+  ;; A history or bookmark address belongs to the regular profile, even
+  ;; when its action was invoked from a private page.
+  (let ((gecko--private nil))
+    (gecko-send-tab-to-device url (gecko--place-title url))))
+
 (defun gecko-embark--map (parent default &rest actions)
   "Return a keymap after PARENT where RET does DEFAULT, with ACTIONS.
 Each of ACTIONS is under the event of its own name."
@@ -66,7 +80,7 @@ Each of ACTIONS is under the event of its own name."
   (gecko-embark--map embark-url-map #'gecko-browse
                      #'gecko-open #'gecko-browse #'gecko-browse-other-window
                      #'gecko-browse-other-frame #'gecko-browse-background
-                     #'gecko-download
+                     #'gecko-download #'gecko-send-url-to-device
                      #'gecko-bookmark #'gecko-forget #'gecko-forget-site
                      #'gecko-copy-title #'gecko-copy-org-link)
   "Embark's actions on an address of Gecko's history, or one typed.")
@@ -80,7 +94,8 @@ Each of ACTIONS is under the event of its own name."
 (defvar gecko-embark-page-map
   (gecko-embark--map embark-buffer-map #'switch-to-buffer
                      #'switch-to-buffer-other-frame
-                     #'gecko-sleep #'gecko-page-bookmark #'gecko-page-copy-url)
+                     #'gecko-sleep #'gecko-page-bookmark #'gecko-page-copy-url
+                     #'gecko-page-send-to-device)
   "Embark's actions on an open page, which is its buffer.")
 
 (defvar gecko-embark-download-map

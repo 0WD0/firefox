@@ -93,12 +93,12 @@
     (((menu-test--items)
       . ("Open Link in New Page" "Open Link in Background"
          "Open Link in Other Window" "Open Link in New Frame"
-         "Bookmark Link" "Download Link" "Copy Link"
+         "Bookmark Link" "Download Link" "Send Link to Device" "Copy Link"
          "Copy" "Search for “Wombats are marsupials.”" "Inspect"))))
    ((menu-test--choose "Copy Link")
     (((string-suffix-p "menu-test.html?burrow" (current-kill 0)) . t)))
    ((menu-test--right 50 32)
-    (((length (menu-test--items)) . 10)))
+    (((length (menu-test--items)) . 11)))
    ;; It opens as the page would open it, which it comes from.
    ((menu-test--choose "Open Link in Background")
     (((equal (menu-test--title "?burrow")
@@ -133,19 +133,19 @@
    ((progn (with-current-buffer (gecko-test-buffer) (gecko-leave-field))
            (menu-test--right 400 400))
     (((menu-test--items)
-      . ("Back" "Forward" "Reload" "Bookmark Page" "Copy Page Address"
-         "Inspect"))))
+      . ("Back" "Forward" "Reload" "Bookmark Page" "Send Page to Device"
+         "Copy Page Address" "Inspect"))))
    ((menu-test--choose "Copy Page Address")
     (((menu-test--copied-url-p) . t)))
    ;; Escape leaves the menu and does nothing.
    ((menu-test--right 400 400)
-    (((length (menu-test--items)) . 6)))
+    (((length (menu-test--items)) . 7)))
    ((gecko-test-feed 'escape)
     (((menu-test--items) . nil)
      ((menu-test--copied-url-p) . t)))
    ;; Inspecting shows the page's DevTools.
    ((menu-test--right 400 400)
-    (((length (menu-test--items)) . 6)))
+    (((length (menu-test--items)) . 7)))
    ((menu-test--choose "Inspect")
     (((seq-some (lambda (page)
                   (string-prefix-p "Toolbox - Tab / Wombat field notes"

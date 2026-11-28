@@ -33,6 +33,8 @@
 (declare-function gecko-devtools-inspect "gecko-devtools" (target))
 (declare-function gecko-download "gecko-downloads" (url))
 (declare-function gecko-picture-in-picture "gecko-video" ())
+(declare-function gecko--tab-url-p "gecko-account" (url &optional reader))
+(declare-function gecko-send-tab-to-device "gecko-account" (url &optional title))
 
 (defcustom gecko-context-menu-functions
   '(gecko-context-menu-link gecko-context-menu-media
@@ -83,6 +85,9 @@ selected; \"editable\", whether it is a field; \"title\" or \"alt\"; or
                             url (read-string "Title: "
                                              (gecko-context context "linkText")))))
     (gecko--context-item menu "Download Link" #'gecko-download url)
+    (when (gecko--tab-url-p url t)
+      (gecko--context-item menu "Send Link to Device" #'gecko-send-tab-to-device
+                           url (gecko-context context "linkText")))
     (gecko--context-item menu "Copy Link" #'gecko--context-copy url))
   menu)
 
@@ -146,6 +151,9 @@ In a field, its own items have it."
                          (lambda ()
                            (gecko-bookmark gecko--url
                                            (read-string "Title: " gecko--title))))
+    (when (gecko--tab-url-p gecko--url t)
+      (gecko--context-item menu "Send Page to Device" #'gecko-send-tab-to-device
+                           gecko--url gecko--title))
     (gecko--context-item menu "Copy Page Address" #'gecko-copy-link))
   menu)
 
