@@ -25,8 +25,8 @@
 (require 'gecko)
 
 (defcustom gecko-zoom-per-site t
-  "Whether a site keeps the zoom of its pages, which all have it.
-Otherwise each page has its own, while it is open."
+  "Whether a site keeps the zoom of its ordinary pages.
+Private pages and pages with this option off keep their own zoom."
   :type 'boolean
   :group 'gecko)
 
@@ -71,7 +71,7 @@ Otherwise each page has its own, while it is open."
 (defun gecko--zoom-load (page)
   "Give PAGE the zoom its site keeps."
   (with-current-buffer page
-    (when (and gecko-zoom-per-site gecko--url)
+    (when (and gecko-zoom-per-site gecko--url (not gecko--private))
       (gecko--request "Emacs:Places:Zoom" `((url . ,gecko--url))
                       (lambda (zoom ok)
                         (when (and ok (buffer-live-p page))
@@ -93,7 +93,7 @@ nothing."
      (list (and (not (string-empty-p percent))
                 (/ (string-to-number percent) 100.0)))))
   (gecko--zoom-show zoom)
-  (when gecko-zoom-per-site
+  (when (and gecko-zoom-per-site (not gecko--private))
     (gecko--request "Emacs:Places:SetZoom" `((url . ,gecko--url)
                                              (zoom . ,(or zoom :null)))
                     ;; The other pages of the site.

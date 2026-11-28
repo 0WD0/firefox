@@ -95,7 +95,11 @@ async function pageWithIcon(db, uri) {
 
 export class LinkHandlerParent extends JSWindowActorParent {
   receiveMessage({ name, data }) {
-    if (name == "Link:SetIcon" && data.canStoreIcon) {
+    if (
+      name == "Link:SetIcon" &&
+      data.canStoreIcon &&
+      !this.browsingContext.usePrivateBrowsing
+    ) {
       this.#store(data).catch(console.error);
     }
   }

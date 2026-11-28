@@ -113,7 +113,7 @@ CALLBACK takes the devices it may use, or nothing."
   (let ((site (gecko--site)))
     (gecko--request
      "GeckoView:GetPermissionsByURI"
-     `((uri . ,gecko--url) (privateBrowsingId . 0))
+     `((uri . ,gecko--url) (privateBrowsingId . ,(if gecko--private 1 0)))
      (lambda (answer _ok)
        (let ((permissions (gethash "permissions" answer)))
          (seq-doseq (permission permissions)
@@ -121,7 +121,8 @@ CALLBACK takes the devices it may use, or nothing."
             `((t . "event") (d . "") (e . "GeckoView:SetPermission")
               (data . ((principal . ,(gethash "principal" permission))
                        (perm . ,(gethash "perm" permission))
-                       (newValue . 0) (privateMode . :false))))))
+                       (newValue . 0)
+                       (privateMode . ,(gethash "privateMode" permission)))))))
          (message "%sForgot %d answer%s" site (length permissions)
                   (if (= (length permissions) 1) "" "s")))))))
 

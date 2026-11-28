@@ -55,6 +55,7 @@ From the page of the video, go back to the page it is in."
     (with-current-buffer video
       (gecko-mode)
       (setq gecko--id (format "s%d" (cl-incf gecko--last-page))
+            gecko--private (buffer-local-value 'gecko--private source)
             gecko--video-of source
             ;; Gecko's name for where the session goes.
             gecko--session-settings `((pictureInPictureToken . ,token))

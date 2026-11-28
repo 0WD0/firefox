@@ -157,6 +157,8 @@ a field, of the field's page.")
   "In the copy of a field, the page whose field it is.")
 (defvar-local gecko--session-settings nil
   "The settings of the page's session besides `gecko-settings', an alist.")
+(defvar-local gecko--private nil
+  "Whether this page and its Gecko session use private browsing.")
 (defvar-local gecko--size nil
   "The session's size and the size it shows at, two (WIDTH . HEIGHT), and
 how far in from the left of the window it shows.")
@@ -795,8 +797,10 @@ WHERE, `foreground' or `background', opens a link in a new page instead."
   (gecko--event "GeckoView:Reload" '((flags . 0))))
 
 (defun gecko--page-showing (url)
-  "Return a page that shows URL, or nil."
-  (seq-find (lambda (page) (equal (buffer-local-value 'gecko--url page) url))
+  "Return a page in this browsing mode that shows URL, or nil."
+  (seq-find (lambda (page) (and (eq gecko--private
+                                    (buffer-local-value 'gecko--private page))
+                                (equal (buffer-local-value 'gecko--url page) url)))
             (hash-table-values gecko--pages)))
 
 ;; What is typed for an address completes to the places it may mean, as
@@ -890,6 +894,8 @@ from is not among them."
              for url = (buffer-local-value 'gecko--url buffer)
              for title = (buffer-local-value 'gecko--title buffer)
              when (and url (not (eq buffer from))
+                       (eq (buffer-local-value 'gecko--private from)
+                           (buffer-local-value 'gecko--private buffer))
                        (gecko--matches-p words url (or title "")))
              collect (list url
                            (if (buffer-local-value 'gecko--asleep buffer)
@@ -1359,7 +1365,7 @@ Functions of the event's arguments, called in the page's buffer; see
 
 (define-key special-event-map [xwidget-event] #'gecko-view-event)
 
-(defvar gecko--mode-line '((gecko--direct " Direct"))
+(defvar gecko--mode-line '((gecko--private " Private") (gecko--direct " Direct"))
   "What the mode line of a page says after the mode's name.")
 
 (define-derived-mode gecko-mode fundamental-mode "Gecko"
@@ -1585,23 +1591,31 @@ which to a page is a window of its own and so a frame here."
     ('popup '(nil (category . gecko-popup)))
     ('window '((display-buffer-pop-up-frame) (category . gecko)))))
 
-(defun gecko--new-page (where &optional id load opener url settings)
+(defvar gecko--announce-background-pages t
+  "Whether to announce each new background page in the echo area.")
+
+(cl-defun gecko--new-page (where &optional id load opener url settings
+                                 (private gecko--private))
   "Make a page for the session ID, a new one by default, and show it WHERE.
 WHERE is `background' or what `gecko--display-action' takes; OPENER is the
 page it comes from, whose window it shows in when in front.  A page in
 the background is only told of, by URL, the address it opens.  Once its
 session is open, the page loads LOAD, GeckoView:LoadUri's data.
-SETTINGS are those of its session besides `gecko-settings'.  Return the
-page."
+SETTINGS are those of its session besides `gecko-settings'.  PRIVATE
+defaults to the current page's browsing mode.  Return the page."
   (let ((page (generate-new-buffer "*gecko*")))
     (with-current-buffer page
       (gecko-mode)
       (setq gecko--id (or id (format "s%d" (cl-incf gecko--last-page)))
             gecko--load load
+            gecko--private private
             gecko--session-settings settings))
     (puthash (buffer-local-value 'gecko--id page) page gecko--pages)
     (if (eq where 'background)
-        (message "Opened %s in the background" url)
+        (when gecko--announce-background-pages
+          (if private
+              (message "Opened a private page in the background")
+            (message "Opened %s in the background" (or url (alist-get 'uri load)))))
       (when-let* ((window (and (buffer-live-p opener)
                                (with-current-buffer opener (gecko--window)))))
         (gecko--leave-field-frame)
@@ -1618,6 +1632,7 @@ page."
                  (or (gecko--window-size)
                      (cons (window-body-width nil t) (window-body-height nil t)))))
       (gecko--send `((t . "open") (id . ,gecko--id)
+                     (private . ,(gecko--bool gecko--private))
                      (width . ,width) (height . ,height)
                      (initData
                       . ((settings
