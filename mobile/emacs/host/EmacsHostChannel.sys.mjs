@@ -497,9 +497,72 @@ export class EmacsHostChannel {
         break;
       }
       case "page": {
-        const { browser } = this.#windows.get(`view:${message.id}`);
-        const actor =
-          browser.browsingContext.currentWindowGlobal.getActor("EmacsCommand");
+        const window = this.#windows.get(`view:${message.id}`);
+        if (message.op == "cookies") {
+          if (message.cb === undefined) {
+            break;
+          }
+          if (!window?.browser) {
+            this.#send({
+              t: "reply",
+              cb: message.cb,
+              ok: false,
+              data: "Page session unavailable",
+            });
+            break;
+          }
+          const { privateBrowsingId = 0, userContextId = 0 } =
+            window.browser.browsingContext?.originAttributes ?? {};
+          const attrs = JSON.stringify({ privateBrowsingId, userContextId });
+          const targetHost =
+            typeof message.host == "string" ? message.host.toLowerCase() : null;
+          const cookies = Services.cookies
+            .getCookiesWithOriginAttributes(attrs)
+            .filter(cookie => {
+              if (!targetHost) {
+                return true;
+              }
+              const domain = cookie.host.replace(/^\.+/, "").toLowerCase();
+              return (
+                Boolean(domain) &&
+                (targetHost == domain || targetHost.endsWith(`.${domain}`))
+              );
+            })
+            .map(cookie => ({
+              name: cookie.name,
+              value: cookie.value,
+              domain: cookie.host,
+              path: cookie.path,
+              expires: cookie.isSession ? 0 : Math.round(cookie.expiry / 1000),
+              secure: cookie.isSecure,
+              httpOnly: cookie.isHttpOnly,
+            }));
+          const userAgent =
+            window.browser.browsingContext?.customUserAgent ||
+            Cc["@mozilla.org/network/protocol;1?name=http"].getService(
+              Ci.nsIHttpProtocolHandler
+            ).userAgent;
+          this.#send({
+            t: "reply",
+            cb: message.cb,
+            ok: true,
+            data: { cookies, userAgent },
+          });
+          break;
+        }
+        const global = window?.browser?.browsingContext?.currentWindowGlobal;
+        if (!global) {
+          if (message.cb !== undefined) {
+            this.#send({
+              t: "reply",
+              cb: message.cb,
+              ok: false,
+              data: "Page window global unavailable",
+            });
+          }
+          break;
+        }
+        const actor = global.getActor("EmacsCommand");
         const op = actor.ops[message.op];
         if (message.cb === undefined) {
           op ? op(message) : actor.sendAsyncMessage(message.op, message);

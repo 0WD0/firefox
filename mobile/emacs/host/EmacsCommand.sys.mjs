@@ -57,6 +57,10 @@
  *       LABEL (focus it, if it is a field) and remove the labels.  With
  *       WHERE, "foreground" or "background", a link opens in a new page
  *       instead, as EmacsLink.sys.mjs says.
+ *   eval {script} -> {json, url}
+ *       Evaluates SCRIPT in the page's window global bypassing CSP, awaits
+ *       the result if it is a Promise, and returns its JSON serialization
+ *       along with the page's current URL.
  *
  * And it tells the host what the mouse did to the page's selection, as the
  * event Emacs:Selection {on} of the session: after the left button goes up
@@ -65,9 +69,15 @@
 
 const lazy = {};
 ChromeUtils.defineESModuleGetters(lazy, {
+  addDebuggerToGlobal: "moz-src:///devtools/platform/jsdebugger.sys.mjs",
   ContentDOMReference: "resource://gre/modules/ContentDOMReference.sys.mjs",
   LoginHelper: "resource://gre/modules/LoginHelper.sys.mjs",
   LoginManagerParent: "resource://gre/modules/LoginManagerParent.sys.mjs",
+});
+
+ChromeUtils.defineLazyGetter(lazy, "dbg", () => {
+  lazy.addDebuggerToGlobal(globalThis);
+  return new Debugger();
 });
 
 const FIELDS =
@@ -236,8 +246,47 @@ export class EmacsCommandChild extends JSWindowActorChild {
       case "hintsClear":
         this.#clearHints();
         return null;
+      case "eval":
+        return this.#eval(data.script);
     }
     return null;
+  }
+
+  async #eval(script) {
+    if (typeof script != "string") {
+      throw new Error("Missing page script");
+    }
+    const window = this.contentWindow;
+    if (!window) {
+      throw new Error("Page window global unavailable");
+    }
+    // Wrap in an async IIFE matching browser-session's page evaluation contract
+    // so expressions ending in comments or returning Promises resolve cleanly.
+    const wrapped = `(async () => {\nconst __emacs_result__ = ${script}\n;return JSON.stringify(await __emacs_result__);\n})()`;
+    const globalRef = lazy.dbg.makeGlobalObjectReference(window);
+    const rv = globalRef.executeInGlobal(wrapped, {
+      bypassCSP: true,
+      url: window.document?.baseURI,
+    });
+    if (!rv) {
+      throw new Error("Page window global unavailable");
+    }
+    if ("throw" in rv) {
+      throw new Error("Page script raised an exception");
+    }
+    let result;
+    try {
+      result =
+        typeof rv.return == "object" && rv.return?.isPromise
+          ? await rv.return.unsafeDereference()
+          : rv.return;
+    } catch {
+      throw new Error("Page script raised an exception");
+    }
+    return {
+      json: typeof result == "string" ? result : null,
+      url: window.location?.href ?? "",
+    };
   }
 
   get #controller() {

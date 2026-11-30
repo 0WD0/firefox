@@ -172,6 +172,8 @@ A page begins without one.")
 
 (defvar-local gecko--focused nil
   "Whether the session has the keyboard; `unknown' at first.")
+(defvar-local gecko--inhibit-sleep nil
+  "When non-nil, prevent `gecko-sleep' from putting this page to sleep.")
 (defvar gecko--tab nil "The page extensions take for the active tab.")
 (defvar gecko--asking-page nil "The page whose question the user answers.")
 (defvar gecko--callbacks (make-hash-table)
@@ -332,17 +334,36 @@ That is before Emacs dropped a shift it had no binding for, say."
 See EmacsCommand.sys.mjs for the operations."
   (gecko--send `((t . "page") (id . ,gecko--id) (op . ,op) ,@fields)))
 
+(defun gecko--page-request (op &optional fields callback)
+  "Carry out the operation OP in the current page asynchronously.
+FIELDS is an alist of additional message fields.  When CALLBACK is
+non-nil, request a reply and call CALLBACK with (DATA OK); return the
+callback id.  When CALLBACK is nil, send without waiting for a reply."
+  (unless (process-live-p gecko--connection)
+    (user-error "Gecko is not running"))
+  (if callback
+      (let ((id (cl-incf gecko--last-callback)))
+        (puthash id callback gecko--callbacks)
+        (condition-case err
+            (gecko--page op `((cb . ,id) ,@fields))
+          (error
+           (remhash id gecko--callbacks)
+           (signal (car err) (cdr err))))
+        id)
+    (gecko--page op fields)
+    nil))
+
 (defun gecko--query (op &optional fields timeout)
   "Carry out the operation OP in the page and return its answer.
 It waits TIMEOUT seconds for that, by default 2."
-  (let (answered answer)
-    (puthash (cl-incf gecko--last-callback)
-             (lambda (data _ok) (setq answered t answer data))
-             gecko--callbacks)
-    (gecko--page op `((cb . ,gecko--last-callback) ,@fields))
-    (with-timeout ((or timeout 2) (error "The page did not answer %s" op))
-      (while (not answered)
-        (accept-process-output gecko--connection 0.05)))
+  (let (answered answer id)
+    (setq id (gecko--page-request
+              op fields (lambda (data _ok) (setq answered t answer data))))
+    (unwind-protect
+        (with-timeout ((or timeout 2) (error "The page did not answer %s" op))
+          (while (not answered)
+            (accept-process-output gecko--connection 0.05)))
+      (remhash id gecko--callbacks))
     (if (eq answer :false) nil answer)))
 
 (defun gecko-command (command &optional count)

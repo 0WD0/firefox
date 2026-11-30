@@ -74,6 +74,7 @@ It is what GeckoView:RestoreState takes: history, scrolldata, formdata.")
     (and gecko--view
          (not gecko--video-of)
          (not (eq page gecko--extension-popup))
+         (not gecko--inhibit-sleep)
          (not (get-buffer-window page t)))))
 
 (defun gecko--slept (page)
