@@ -84,7 +84,50 @@ export class EmacsHostChannel {
   observe() {
     const path = Services.env.get("EMACS_GECKO_SOCKET");
     if (!path) {
-      dump("EmacsHostChannel: EMACS_GECKO_SOCKET is not set\n");
+      let nextId = 0;
+      Services.startup.enterLastWindowClosingSurvivalArea();
+      Services.geckoviewBridge.sink = (_dispatcher, event, _data, callback) => {
+        if (event == "GeckoView:Test:NewTab") {
+          const id = `standalone:${++nextId}`;
+          const view = Services.geckoviewBridge.createView(
+            `view:${id}`,
+            JSON.stringify({
+              settings: {
+                sessionContextId: null,
+                unsafeSessionContextId: null,
+                userAgentOverride: null,
+                userAgentMode: 0,
+                allowJavascript: true,
+                displayMode: 0,
+                viewportMode: 0,
+                useTrackingProtection: false,
+                suspendMediaWhenInactive: false,
+              },
+              modules: {
+                GeckoViewContent: true,
+                GeckoViewNavigation: true,
+                GeckoViewProgress: true,
+                GeckoViewScroll: true,
+                GeckoViewSettings: true,
+                GeckoViewTab: true,
+                GeckoViewPictureInPicture: true,
+              },
+            })
+          );
+          Services.ww.openWindow(
+            null,
+            VIEW_URL,
+            id,
+            "chrome,dialog=0,remote,resizable,width=1280,height=720",
+            view
+          );
+          callback?.onSuccess(id);
+        } else if (event == "GeckoView:OnLoadRequest") {
+          callback?.onSuccess(false);
+        } else {
+          callback?.onError(`No listener for ${event}`);
+        }
+      };
       return;
     }
     // Session windows come and go; the host decides when Gecko exits.
