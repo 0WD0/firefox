@@ -254,7 +254,7 @@ nsWindowMediator::GetMostRecentBrowserWindow(mozIDOMWindowProxy** outWindow) {
   nsresult rv = GetMostRecentWindow(u"navigator:browser", outWindow);
   NS_ENSURE_SUCCESS(rv, rv);
 
-#ifdef MOZ_WIDGET_ANDROID
+#if defined(MOZ_WIDGET_ANDROID) || defined(MOZ_GECKOVIEW)
   if (!*outWindow) {
     rv = GetMostRecentWindow(u"navigator:geckoview", outWindow);
     NS_ENSURE_SUCCESS(rv, rv);

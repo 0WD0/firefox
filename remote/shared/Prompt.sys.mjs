@@ -46,7 +46,7 @@ modal.findPrompt = function (context) {
     }
   }
 
-  if (lazy.AppInfo.isAndroid) {
+  if (lazy.AppInfo.isGeckoView) {
     const geckoViewPrompts = context.window.prompts();
     if (geckoViewPrompts.length) {
       lazy.logger.trace("Found open GeckoView prompt");
@@ -94,7 +94,7 @@ modal.Dialog = class {
   }
 
   get args() {
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       return this.window.args;
     }
     let tm = this.tabModal;
@@ -102,7 +102,7 @@ modal.Dialog = class {
   }
 
   get isOpen() {
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       return this.window !== null;
     }
     if (!this.ui) {
@@ -139,7 +139,7 @@ modal.Dialog = class {
   get window() {
     if (this.#win) {
       let win = this.#win.get();
-      if (win && (lazy.AppInfo.isAndroid || win.parent)) {
+      if (win && (lazy.AppInfo.isGeckoView || win.parent)) {
         return win;
       }
     }
@@ -153,7 +153,7 @@ modal.Dialog = class {
    *     The text to set for the input field.
    */
   set text(inputText) {
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       this.window.setInputText(inputText);
     } else {
       // see toolkit/components/prompts/content/commonDialog.js
@@ -166,7 +166,7 @@ modal.Dialog = class {
    * Accept the user prompt.
    */
   accept() {
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       // GeckoView does not have a UI, so the methods are called directly
       this.window.acceptPrompt();
     } else {
@@ -179,7 +179,7 @@ modal.Dialog = class {
    * Dismiss the user prompt.
    */
   dismiss() {
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       // GeckoView does not have a UI, so the methods are called directly
       this.window.dismissPrompt();
     } else {
@@ -195,7 +195,7 @@ modal.Dialog = class {
    *     Returns a Promise resolving to the prompt text.
    */
   getText() {
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       return this.window.getPromptText();
     }
 
@@ -209,7 +209,7 @@ modal.Dialog = class {
    *     Returns a Promise resolving to the input's text.
    */
   getInputText() {
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       return this.window.getInputText();
     }
 

@@ -1507,6 +1507,10 @@ WHERE is `background' or what `gecko--display-action' takes."
                ;; Gecko's front end may wait for the page's browser.
                (when (gethash "cb" message)
                  (gecko--reply message (buffer-local-value 'gecko--id page))))))
+(gecko--on "GeckoView:Test:NewTab"
+           (lambda (_event _data message)
+             (let ((page (gecko--new-page 'foreground nil nil nil nil nil nil)))
+               (gecko--reply message (buffer-local-value 'gecko--id page)))))
 ;; Text the mouse selected is a selection as any other, and a click that
 ;; drops it ends visual state.
 (gecko--on "Emacs:Selection"
