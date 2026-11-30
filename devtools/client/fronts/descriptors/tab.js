@@ -40,7 +40,9 @@ class TabDescriptorFront extends DescriptorMixin(
 
     // The tab descriptor can be configured to create either local tab targets
     // (eg, regular tab toolbox) or browsing context targets (eg tab remote
-    // debugging).
+    // debugging).  A local tab is one of this process, and may be a
+    // tabbrowser <tab>.
+    this._isLocal = false;
     this._localTab = null;
 
     // Flag to prevent the server from trying to spawn targets by the watcher actor.
@@ -87,7 +89,7 @@ class TabDescriptorFront extends DescriptorMixin(
     if (!isServerDestroyEvent) {
       this.emit("descriptor-destroyed");
     }
-    if (this.isLocalTab) {
+    if (this._localTab) {
       this._teardownLocalTabListeners();
     }
     super.destroy();
@@ -105,18 +107,35 @@ class TabDescriptorFront extends DescriptorMixin(
   }
 
   setLocalTab(localTab) {
+    this._isLocal = true;
     this._localTab = localTab;
     this._setupLocalTabListeners();
+  }
+
+  /**
+   * Flag the tab as one of this process, which a local client debugs, as
+   * an embedder without tabbrowser has its tabs.
+   */
+  setLocal() {
+    this._isLocal = true;
   }
 
   get isTabDescriptor() {
     return true;
   }
 
+  /**
+   * Whether the tab is one of this process, for what only works in it,
+   * such as the performance panel and network overrides.
+   */
   get isLocalTab() {
-    return !!this._localTab;
+    return this._isLocal;
   }
 
+  /**
+   * The tabbrowser <tab> of a local tab, for what changes the browser
+   * window around it, such as responsive design mode and docking.
+   */
   get localTab() {
     return this._localTab;
   }

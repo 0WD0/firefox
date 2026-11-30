@@ -5481,9 +5481,25 @@ mozilla::ipc::IPCResult ContentParent::CommonCreateWindow(
 
     RefPtr<Element> el;
 
+    int32_t where = aOpenLocation;
+#ifdef MOZ_GECKOVIEW
+    // Every new window is a tab of GeckoView's app, which places it.  It
+    // learns which ones desktop Firefox would open in a window of their own
+    // (browser.link.open_newwindow.restriction 2): what a script opened
+    // with features, a popup.
+    const uint32_t uiChromeFlags =
+        aChromeFlags & ~(nsIWebBrowserChrome::CHROME_REMOTE_WINDOW |
+                         nsIWebBrowserChrome::CHROME_FISSION_WINDOW |
+                         nsIWebBrowserChrome::CHROME_PRIVATE_WINDOW |
+                         nsIWebBrowserChrome::CHROME_NON_PRIVATE_WINDOW);
+    if (where == nsIBrowserDOMWindow::OPEN_NEWTAB && aCalledFromJS &&
+        uiChromeFlags != nsIWebBrowserChrome::CHROME_ALL) {
+      where = nsIBrowserDOMWindow::OPEN_NEWWINDOW;
+    }
+#endif
     aResult = browserDOMWin->CreateContentWindowInFrame(
-        aURIToLoad, params, aOpenLocation, nsIBrowserDOMWindow::OPEN_NEW,
-        VoidString(), getter_AddRefs(el));
+        aURIToLoad, params, where, nsIBrowserDOMWindow::OPEN_NEW, VoidString(),
+        getter_AddRefs(el));
     RefPtr<nsFrameLoaderOwner> frameLoaderOwner = do_QueryObject(el);
     if (NS_SUCCEEDED(aResult) && frameLoaderOwner) {
       RefPtr<nsFrameLoader> frameLoader = frameLoaderOwner->GetFrameLoader();

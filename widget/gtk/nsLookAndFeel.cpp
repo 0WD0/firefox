@@ -355,20 +355,9 @@ nsLookAndFeel::nsLookAndFeel() {
       "notify::gtk-titlebar-middle-click"_ns,
   };
 
-  GtkSettings* settings = gtk_settings_get_default();
-  if (MOZ_UNLIKELY(!settings)) {
-    return;
-  }
-
-  for (const auto& setting : kObservedSettings) {
-    g_signal_connect_after(settings, setting.get(),
-                           G_CALLBACK(settings_changed_cb), nullptr);
-  }
-
-  sCSDAvailable =
-      nsWindow::GetSystemGtkWindowDecoration() != nsWindow::GTK_DECORATION_NONE;
-
 #ifdef MOZ_ENABLE_DBUS
+  // Without a display too: a headless Gecko whose pages an embedder shows
+  // draws them in the desktop's color scheme.
   if (ShouldUsePortal(PortalKind::Settings)) {
     mDBusID = g_bus_watch_name(
         G_BUS_TYPE_SESSION, "org.freedesktop.portal.Desktop",
@@ -385,6 +374,20 @@ nsLookAndFeel::nsLookAndFeel() {
         this, nullptr);
   }
 #endif
+
+  GtkSettings* settings = gtk_settings_get_default();
+  if (MOZ_UNLIKELY(!settings)) {
+    return;
+  }
+
+  for (const auto& setting : kObservedSettings) {
+    g_signal_connect_after(settings, setting.get(),
+                           G_CALLBACK(settings_changed_cb), nullptr);
+  }
+
+  sCSDAvailable =
+      nsWindow::GetSystemGtkWindowDecoration() != nsWindow::GTK_DECORATION_NONE;
+
   if (IsKdeDesktopEnvironment()) {
     GUniquePtr<gchar> path(
         g_strconcat(g_get_user_config_dir(), "/gtk-3.0/colors.css", NULL));
@@ -1757,7 +1760,8 @@ void nsLookAndFeel::Initialize() {
 
   GtkSettings* settings = gtk_settings_get_default();
   if (MOZ_UNLIKELY(!settings)) {
-    NS_WARNING("EnsureInit: No settings");
+    // Headless: no GTK theme, but the scheme the system uses still counts.
+    mColorSchemePreference = ComputeColorSchemeSetting();
     return;
   }
   mIsHeadless = false;

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Run mach for the Emacs front-end build:  mobile/emacs/tools/mach build
+#
+# A checkout of the monorepo need not hold all of firefox/, so mach runs in a
+# tree of its own, $XDG_CACHE_HOME/gecko-emacs/src, first brought to the
+# firefox/ of this checkout's working-copy commit.  Only the files that
+# changed are written, so the objdir there, obj-emacs, builds incrementally.
+# gecko finds the Gecko as gecko-emacs on exec-path: link
+# obj-emacs/dist/bin/gecko-emacs there once.
+set -e
+cd "$(dirname "$(realpath "$0")")"
+root=$(jjosh root)
+commit=$(jjosh log -r @ --no-graph -T commit_id)
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/gecko-emacs
+mkdir -p "$cache/src"
+exec 9>"$cache/lock"
+flock 9
+export GIT_DIR="$(git -C "$root" rev-parse --absolute-git-dir)" \
+       GIT_INDEX_FILE="$cache/index" GIT_WORK_TREE="$cache/src"
+tree=$(git rev-parse "$commit:firefox")
+if [ -f "$cache/tree" ]; then
+  # The merge refuses files whose state the index does not know.
+  git update-index -q --refresh
+  git read-tree -m -u "$(cat "$cache/tree")" "$tree"
+else
+  git read-tree "$tree"
+  git checkout-index -a -u
+fi
+echo "$tree" >"$cache/tree"
+unset GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+cd "$cache/src"
+MOZCONFIG="$cache/src/mobile/emacs/mozconfig" exec ./mach "$@"

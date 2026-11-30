@@ -215,6 +215,13 @@ UniquePtr<RenderCompositor> RenderCompositor::Create(
     const RefPtr<widget::CompositorWidget>& aWidget, nsACString& aError) {
   if (aWidget->AsDelegate() &&
       aWidget->AsDelegate()->AsHeadlessCompositorWidget()) {
+#ifdef MOZ_WAYLAND
+    // A host that presents the frames gets them through a native layer.
+    if (!aWidget->GetCompositorOptions().UseSoftwareWebRender() &&
+        aWidget->GetNativeLayerRoot()) {
+      return RenderCompositorNativeOGL::Create(aWidget, aError);
+    }
+#endif
     MOZ_ASSERT(aWidget->GetCompositorOptions().UseSoftwareWebRender());
     return RenderCompositorSWGL::Create(aWidget, aError);
   }

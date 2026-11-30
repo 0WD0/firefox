@@ -17,7 +17,8 @@ const { debug } = GeckoViewUtils.initLogging(
 
 // Stands in for toolkit's PictureInPictureParent. That one forwards every message to the XUL
 // player window so it can update its controls; GeckoView has no such window, because the
-// embedder owns the picture-in-picture surface, so those messages are dropped for now.
+// embedder owns the picture-in-picture surface, so the embedder gets them, on the player's
+// session, as "GeckoView:PictureInPicture:State" with the message's name less its prefix.
 export class GeckoViewPictureInPicturePlayerParent extends GeckoViewActorParent {
   receiveMessage(msg) {
     switch (msg.name) {
@@ -27,7 +28,13 @@ export class GeckoViewPictureInPicturePlayerParent extends GeckoViewActorParent 
         );
       }
       default: {
-        debug`ignoring player message ${msg.name}`;
+        debug`player message ${msg.name}`;
+        this.eventDispatcher?.sendRequest("GeckoView:PictureInPicture:State", {
+          name: msg.name.replace("PictureInPicture:", ""),
+          // Without what no message to the embedder can hold, such as a position in a video
+          // that has no end.
+          data: JSON.parse(JSON.stringify(msg.data ?? {})),
+        });
         return null;
       }
     }

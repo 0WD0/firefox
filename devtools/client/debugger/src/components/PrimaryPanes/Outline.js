@@ -78,7 +78,7 @@ export class Outline extends Component {
       selectedSourceTextContent: PropTypes.object,
       canFetchSymbols: PropTypes.bool,
       launchResponsiveMode: PropTypes.func.isRequired,
-      isLocalTab: PropTypes.func.isRequired,
+      canLaunchResponsiveMode: PropTypes.func.isRequired,
     };
   }
 
@@ -362,7 +362,7 @@ export class Outline extends Component {
     // as there are no other condition text that would justify opening RDM at a specific
     // size (e.g. `@container` condition is relative to a container size, which varies
     // depending the node the rule applies to).
-    if (atRule.type !== "media" || !this.props.isLocalTab()) {
+    if (atRule.type !== "media" || !this.props.canLaunchResponsiveMode()) {
       return dom.span({ className: "at-rule-details" }, atRule.conditionText);
     }
 
@@ -541,5 +541,5 @@ export default connect(mapStateToProps, {
   getFunctionSymbols: actions.getFunctionSymbols,
   getClassSymbols: actions.getClassSymbols,
   launchResponsiveMode: actions.launchResponsiveMode,
-  isLocalTab: actions.isLocalTab,
+  canLaunchResponsiveMode: actions.canLaunchResponsiveMode,
 })(Outline);
