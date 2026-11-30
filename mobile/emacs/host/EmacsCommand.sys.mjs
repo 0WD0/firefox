@@ -286,6 +286,7 @@ export class EmacsCommandChild extends JSWindowActorChild {
     return {
       json: typeof result == "string" ? result : null,
       url: window.location?.href ?? "",
+      userAgent: window.navigator?.userAgent ?? "",
     };
   }
 
