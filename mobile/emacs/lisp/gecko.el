@@ -182,6 +182,48 @@ Each takes the reply's data and whether it is a success.")
 (defvar gecko--last-callback 0)
 (defvar gecko--processes nil "Gecko and the server it connects to.")
 (defvar gecko--sockets nil "The directory of the session's sockets.")
+(defvar gecko--view-backend nil "The presentation backend of the running Gecko.")
+
+(declare-function gecko-egfx--listen "gecko-egfx" (path))
+(declare-function gecko-egfx--stop "gecko-egfx" ())
+(declare-function gecko-egfx--show "gecko-egfx" (view size shown left))
+(declare-function gecko-egfx--forget "gecko-egfx" (view))
+(declare-function gecko-egfx--key "gecko-egfx" (view event))
+(declare-function gecko-egfx--text "gecko-egfx" (view text))
+(declare-function gecko-egfx--install "gecko-egfx" ())
+
+(defun gecko--view-listen (path)
+  "Start the frame channel at PATH for the selected frame's backend."
+  (setq gecko--view-backend
+        (pcase (window-system)
+          ('wayland (wayland-view-listen path) 'wayland)
+          ('pgtk
+           (require 'gecko-egfx)
+           (gecko-egfx--listen path)
+           'egfx)
+          (_ (user-error "Gecko views are unavailable on %s" (window-system))))))
+
+(defun gecko--view-show (size shown left)
+  "Show the current view with viewport SIZE, display size SHOWN and offset LEFT."
+  (if (eq gecko--view-backend 'egfx)
+      (gecko-egfx--show gecko--view size shown left)
+    ;; Redisplay places and clips the view at the buffer's one character.
+    (with-silent-modifications
+      (put-text-property (point-min) (point-max) 'display
+                         `(xwidget :view ,gecko--view
+                                   :width ,(car shown) :height ,(cdr shown)))
+      (put-text-property (point-min) (point-max) 'line-prefix
+                         (and (> left 0) `(space :width (,left)))))))
+
+(defun gecko--view-send-key (view event)
+  (if (eq gecko--view-backend 'egfx)
+      (gecko-egfx--key view event)
+    (wayland-view-send-key view event)))
+
+(defun gecko--view-send-text (view text)
+  (if (eq gecko--view-backend 'egfx)
+      (gecko-egfx--text view text)
+    (wayland-view-send-text view text)))
 
 (defun gecko--send (message)
   (process-send-string gecko--connection
@@ -246,15 +288,7 @@ fit the window if it is larger, at the window's top in the middle."
         (gecko--send `((t . "resize") (id . ,gecko--id)
                        (width . ,(car size)) (height . ,(cdr size)))))
       (setq gecko--size placed)
-      ;; The view is the buffer's one character; redisplay puts it where
-      ;; that is.  Emacs scales its pictures, and what the pointer does on
-      ;; them, to the size it shows at.
-      (with-silent-modifications
-        (put-text-property (point-min) (point-max) 'display
-                           `(xwidget :view ,gecko--view
-                                     :width ,(car shown) :height ,(cdr shown)))
-        (put-text-property (point-min) (point-max) 'line-prefix
-                           (and (> left 0) `(space :width (,left))))))
+      (gecko--view-show size shown left))
     (unless (eq (and window t) gecko--active)
       (setq gecko--active (and window t))
       (gecko--event "GeckoView:SetActive"
@@ -304,27 +338,27 @@ fit the window if it is larger, at the window's top in the middle."
 That is before Emacs dropped a shift it had no binding for, say."
   (interactive)
   (let ((keys (this-single-command-raw-keys)))
-    (wayland-view-send-key gecko--view (aref keys (1- (length keys))))))
+    (gecko--view-send-key gecko--view (aref keys (1- (length keys))))))
 
 (defun gecko--keys (keys)
   "Give the page the keys KEYS, a key description."
-  (seq-do (lambda (event) (wayland-view-send-key gecko--view event))
+  (seq-do (lambda (event) (gecko--view-send-key gecko--view event))
           (key-parse keys)))
 
 (defun gecko-send-next-key ()
   "Give the page the next key as it is."
   (interactive)
-  (wayland-view-send-key gecko--view (read-event)))
+  (gecko--view-send-key gecko--view (read-event)))
 
 (defun gecko-insert-digraph ()
   "Give the page the character of a digraph."
   (interactive)
-  (wayland-view-send-key gecko--view (evil-read-digraph-char)))
+  (gecko--view-send-key gecko--view (evil-read-digraph-char)))
 
 (defun gecko-paste-from-register (register)
   "Give the page the text in REGISTER."
   (interactive (list (read-char)))
-  (wayland-view-send-text gecko--view (evil-get-register register)))
+  (gecko--view-send-text gecko--view (evil-get-register register)))
 
 (defun gecko--bool (value)
   (if value t :false))
@@ -546,7 +580,8 @@ It keeps it until a key bound to `gecko-leave-direct' in
                         when (= (length keys) 1) collect (aref keys 0))))
     (unless exits
       (user-error "No key in `gecko-direct-map' leaves direct input"))
-    (wayland-view-grab-keyboard gecko--view exits)
+    (unless (eq gecko--view-backend 'egfx)
+      (wayland-view-grab-keyboard gecko--view exits))
     (setq gecko--direct (if auto 'auto t))
     (force-mode-line-update t)))
 
@@ -554,7 +589,8 @@ It keeps it until a key bound to `gecko-leave-direct' in
   "Take the keyboard back from the page."
   (interactive)
   (when gecko--direct
-    (wayland-view-grab-keyboard nil nil)
+    (unless (eq gecko--view-backend 'egfx)
+      (wayland-view-grab-keyboard nil nil))
     (setq gecko--direct nil)
     (force-mode-line-update t)))
 
@@ -1401,6 +1437,8 @@ Functions of the event's arguments, called in the page's buffer; see
   (setq emulation-mode-map-alists
         (cons 'gecko--direct-maps
               (delq 'gecko--direct-maps emulation-mode-map-alists)))
+  (when (eq gecko--view-backend 'egfx)
+    (gecko-egfx--install))
   (add-hook 'kill-buffer-hook #'gecko--close nil t)
   (add-hook 'evil-insert-state-entry-hook #'gecko--forward nil t)
   (add-hook 'evil-insert-state-exit-hook #'gecko--stop-forwarding nil t)
@@ -1674,6 +1712,8 @@ defaults to the current page's browsing mode.  Return the page."
 
 (defun gecko--close ()
   "Close the page's session; Gecko stops with the last page."
+  (when (and gecko--view (eq gecko--view-backend 'egfx))
+    (gecko-egfx--forget gecko--view))
   (remhash gecko--id gecko--pages)
   (when (and (process-live-p gecko--connection) (not gecko--asleep))
     (gecko--send `((t . "close") (id . ,gecko--id))))
@@ -1698,7 +1738,11 @@ defaults to the current page's browsing mode.  Return the page."
          (profile (or profile (expand-file-name "profile" directory))))
     (make-directory profile t)
     (setq gecko--sockets directory)
-    (wayland-view-listen frames)
+    (condition-case err
+        (gecko--view-listen frames)
+      (error
+       (gecko--quit)
+       (signal (car err) (cdr err))))
     (push (make-network-process
            :name "gecko-channel" :family 'local :service control :server t
            :coding 'utf-8 :noquery t :filter #'gecko--filter
@@ -1747,6 +1791,9 @@ Gecko keeps its browser profile in PROFILE, by default a throwaway one."
     (when (process-live-p process)
       (set-process-sentinel process #'ignore)
       (delete-process process)))
+  (when (eq gecko--view-backend 'egfx)
+    (gecko-egfx--stop))
+  (setq gecko--view-backend nil)
   (run-hooks 'gecko--quit-hook)
   (clrhash gecko--callbacks)
   (when gecko--sockets
