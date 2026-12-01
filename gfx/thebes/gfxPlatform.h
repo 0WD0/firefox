@@ -225,6 +225,11 @@ class gfxPlatform : public mozilla::layers::MemoryPressureListener {
 
   static bool IsHeadless();
 
+  // Headless, but an embedder shows the frames on a surface of its own, so
+  // they are still drawn on the GPU.  The embedder says so by naming the
+  // channel the frames go out on.
+  static bool HostPresentsFrames();
+
   static bool UseRemoteCanvas();
 
   static bool UseHDR();

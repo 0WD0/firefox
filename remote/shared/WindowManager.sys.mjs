@@ -465,7 +465,7 @@ class WindowManager {
   }
 
   supportsWindows() {
-    return !lazy.AppInfo.isAndroid;
+    return !lazy.AppInfo.isGeckoView;
   }
 
   /**

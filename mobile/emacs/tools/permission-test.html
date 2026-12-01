@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>{}</title>
+<style>
+  body { margin: 0; }
+  button { position: absolute; left: 20px; width: 200px; height: 30px; }
+</style>
+<!-- One row of 40 pixels for each thing to click. -->
+<button style="top:10px" onclick="Notification.requestPermission().then(answer => state.notify = answer)">notify</button>
+<button style="top:50px" onclick="navigator.geolocation.getCurrentPosition(() => state.where = 'known', error => state.where = error.code)">where</button>
+<button style="top:90px" onclick="navigator.mediaDevices.getUserMedia({audio: true}).then(() => state.media = 'heard', error => state.media = error.name)">media</button>
+<button style="top:130px" onclick="navigator.clipboard.readText().then(text => state.clipboard = text, error => state.clipboard = error.name)">clipboard</button>
+<button style="top:170px" onclick="navigator.clipboard.writeText('from the page').then(() => state.copied = true)">copy</button>
+<button style="top:210px" onclick="copyImage()">copy image</button>
+<button style="top:250px" onclick="navigator.clipboard.read().then(async items => { const type = items[0].types[0]; state.image = type + ' ' + (await items[0].getType(type)).size; }, error => state.image = error.name)">read image</button>
+<input style="position:absolute; left:20px; top:290px; width:200px" id="field">
+<script>
+  function copyImage() {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 8;
+    canvas.getContext("2d").fillRect(0, 0, 4, 4);
+    canvas.toBlob(blob =>
+      navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]).then(
+        () => (state.copiedImage = true), error => (state.copiedImage = error.name)));
+  }
+  addEventListener("paste", event =>
+    (state.pastes = (state.pastes ?? 0) + 1, state.pasted = Array.from(event.clipboardData.items, item => item.kind + " " + item.type + " " + (item.getAsFile()?.name ?? "")).join()));
+  // What the page was let do, for the test to read in the title.
+  const state = {};
+  setInterval(() => { document.title = JSON.stringify(state); }, 100);
+</script>

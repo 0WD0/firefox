@@ -9,6 +9,7 @@
 #include "CubebDeviceEnumerator.h"
 #include "LayoutConstants.h"
 #include "MobileViewportManager.h"
+#include "gfxPlatform.h"
 #include "js/Object.h"                         // JS::GetClass
 #include "js/experimental/PCCountProfiling.h"  // JS::{Start,Stop}PCCountProfiling, JS::PurgePCCounts, JS::GetPCCountScript{Count,Summary,Contents}
 #include "mozilla/Base64.h"
@@ -54,6 +55,7 @@
 #include "mozilla/media/MediaUtils.h"
 #include "nsCSSProps.h"
 #include "nsCaret.h"
+#include "nsFrameSelection.h"
 #include "nsCharsetSource.h"
 #include "nsComputedDOMStyle.h"
 #include "nsContentUtils.h"
@@ -3591,8 +3593,11 @@ nsDOMWindowUtils::HandleFullscreenRequests(bool* aRetVal) {
   // set the window dimensions in advance. Since the resize message
   // comes after the fullscreen change call, doing so could avoid an
   // extra resize reflow after this point.
+  // A host that presents the frames keeps the page in the window it has,
+  // so no resize follows that would undo the screen's size.
   nsRect screenRect;
-  if (nsPresContext* presContext = GetPresContext()) {
+  if (nsPresContext* presContext = GetPresContext();
+      presContext && !gfxPlatform::HostPresentsFrames()) {
     screenRect = presContext->DeviceContext()->GetRect();
   }
   nsSize oldSize;
@@ -4831,5 +4836,23 @@ nsDOMWindowUtils::SetMicroTaskLevel(uint32_t aLevel) {
   CycleCollectedJSContext* ccjs = CycleCollectedJSContext::Get();
   NS_ENSURE_STATE(ccjs);
   ccjs->SetMicroTaskLevel(aLevel);
+  return NS_OK;
+}
+
+NS_IMETHODIMP
+nsDOMWindowUtils::SetDocumentCaretVisible(bool aVisible) {
+  RefPtr<PresShell> presShell = GetPresShell();
+  NS_ENSURE_STATE(presShell);
+  RefPtr<nsCaret> caret = presShell->GetOriginalCaret();
+  NS_ENSURE_STATE(caret);
+  caret->SetBrowsing(aVisible);
+  // As nsFocusManager::SetCaretVisible() does; it is the one that goes on
+  // from here, as focus moves.
+  RefPtr<nsFrameSelection> selection = presShell->FrameSelection();
+  presShell->SetCaretEnabled(false);
+  caret->SetSelection(&selection->NormalSelection());
+  caret->SetVisibilityDuringSelection(aVisible);
+  presShell->SetCaretReadOnly(false);
+  presShell->SetCaretEnabled(aVisible);
   return NS_OK;
 }

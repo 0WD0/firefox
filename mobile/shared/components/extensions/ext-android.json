@@ -12,6 +12,14 @@
     "scopes": ["addon_parent"],
     "paths": [["browsingData"]]
   },
+  "commands": {
+    "url": "chrome://geckoview/content/ext-commands.js",
+    "schema": "chrome://geckoview/content/schemas/commands.json",
+    "scopes": ["addon_parent"],
+    "events": ["uninstall"],
+    "manifest": ["commands"],
+    "paths": [["commands"]]
+  },
   "pageAction": {
     "url": "chrome://geckoview/content/ext-pageAction.js",
     "schema": "chrome://extensions/content/schemas/page_action.json",

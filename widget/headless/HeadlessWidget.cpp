@@ -7,6 +7,7 @@
 #include "ErrorList.h"
 #include "HeadlessCompositorWidget.h"
 #include "HeadlessKeyBindings.h"
+#include "gfxPlatform.h"
 #include "InputData.h"
 #include "MouseEvents.h"
 #include "UnitTransforms.h"
@@ -19,6 +20,9 @@
 #include "mozilla/WritingModes.h"
 #include "mozilla/gfx/gfxVars.h"
 #include "mozilla/widget/HeadlessWidgetTypes.h"
+#ifdef MOZ_HOST_FRAMES
+#  include "mozilla/widget/HostFrames.h"
+#endif
 #include "mozilla/widget/PlatformWidgetTypes.h"
 #include "mozilla/widget/Screen.h"
 #include "nsIScreen.h"
@@ -55,6 +59,18 @@ namespace mozilla {
 namespace widget {
 
 StaticAutoPtr<nsTArray<HeadlessWidget*>> HeadlessWidget::sActiveWindows;
+StaticAutoPtr<nsTArray<HeadlessWidget*>> HeadlessWidget::sWidgets;
+
+HeadlessWidget* HeadlessWidget::FromHostView(uint32_t aView) {
+  if (sWidgets) {
+    for (HeadlessWidget* widget : *sWidgets) {
+      if (widget->mHostView == aView) {
+        return widget;
+      }
+    }
+  }
+  return nullptr;
+}
 
 already_AddRefed<HeadlessWidget> HeadlessWidget::GetActiveWindow() {
   if (!sActiveWindows) {
@@ -83,6 +99,11 @@ HeadlessWidget::HeadlessWidget()
     sActiveWindows = new nsTArray<HeadlessWidget*>();
     ClearOnShutdown(&sActiveWindows);
   }
+  if (!sWidgets) {
+    sWidgets = new nsTArray<HeadlessWidget*>();
+    ClearOnShutdown(&sWidgets);
+  }
+  sWidgets->AppendElement(this);
 }
 
 HeadlessWidget::~HeadlessWidget() {
@@ -97,6 +118,8 @@ void HeadlessWidget::Destroy() {
   }
   LOG(("HeadlessWidget::Destroy [%p]\n", (void*)this));
   mDestroyed = true;
+  PlacePopup();
+  sWidgets->RemoveElement(this);
 
   if (sActiveWindows) {
     int32_t index = sActiveWindows->IndexOf(this);
@@ -177,9 +200,29 @@ void HeadlessWidget::Show(bool aState) {
   }
 
   ApplySizeModeSideEffects();
+  PlacePopup();
 }
 
 bool HeadlessWidget::IsVisible() const { return mVisible; }
+
+void HeadlessWidget::PlacePopup() {
+#ifdef MOZ_HOST_FRAMES
+  if (mWindowType != WindowType::Popup || !gfxPlatform::HostPresentsFrames()) {
+    return;
+  }
+  // Popups are screen coordinates, as is the window of their view.
+  auto* root = static_cast<HeadlessWidget*>(GetTopLevelWidget());
+  const LayoutDeviceIntRect place =
+      mVisible && !mDestroyed && root != this
+          ? mBounds - root->mBounds.TopLeft()
+          : LayoutDeviceIntRect();
+  if (place.IsEqualEdges(mHostPopup) || root == this) {
+    return;
+  }
+  mHostPopup = place;
+  HostPlacePopup(mHostView, root->mHostView, place);
+#endif
+}
 
 void HeadlessWidget::SetFocus(Raise aRaise,
                               mozilla::dom::CallerType aCallerType) {
@@ -195,6 +238,78 @@ void HeadlessWidget::SetFocus(Raise aRaise,
       topLevel->RaiseWindow();
     }
   }
+}
+
+void HeadlessWidget::SetCursor(const Cursor& aCursor) {
+#ifdef MOZ_HOST_FRAMES
+  // CSS cursor keywords, in the order of nsCursor.
+  static const char* const kNames[] = {
+      "default",     "wait",          "text",        "pointer",
+      "n-resize",    "s-resize",      "w-resize",    "e-resize",
+      "nw-resize",   "se-resize",     "ne-resize",   "sw-resize",
+      "crosshair",   "move",          "help",        "copy",
+      "alias",       "context-menu",  "cell",        "grab",
+      "grabbing",    "progress",      "zoom-in",     "zoom-out",
+      "not-allowed", "col-resize",    "row-resize",  "no-drop",
+      "vertical-text", "all-scroll",  "nesw-resize", "nwse-resize",
+      "ns-resize",   "ew-resize",     "none",
+  };
+  static_assert(std::size(kNames) == eCursorCount);
+  if (aCursor.mDefaultCursor != mCursor.mDefaultCursor &&
+      gfxPlatform::HostPresentsFrames()) {
+    HostSetCursor(mHostView, kNames[aCursor.mDefaultCursor]);
+  }
+#endif
+  nsIWidget::SetCursor(aCursor);
+}
+
+void* HeadlessWidget::GetNativeData(uint32_t aDataType) {
+#ifdef MOZ_HOST_FRAMES
+  // Compositions are told apart by their native context.
+  if (aDataType == NS_RAW_NATIVE_IME_CONTEXT &&
+      gfxPlatform::HostPresentsFrames()) {
+    return this;
+  }
+#endif
+  return nullptr;
+}
+
+void HeadlessWidget::SetInputContext(const InputContext& aContext,
+                                     const InputContextAction& aAction) {
+  mInputContext = aContext;
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetInputContext(mHostView, aContext, aAction);
+  }
+#endif
+}
+
+TextEventDispatcherListener*
+HeadlessWidget::GetNativeTextEventDispatcherListener() {
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    return HostKeyboardListener();
+  }
+#endif
+  return nsIWidget::GetNativeTextEventDispatcherListener();
+}
+
+void HeadlessWidget::LockNativePointer(NativePointerLockMode) {
+  mPointerLocked = true;
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetScreen(mHostView, mSizeMode == nsSizeMode_Fullscreen, true);
+  }
+#endif
+}
+
+void HeadlessWidget::UnlockNativePointer() {
+  mPointerLocked = false;
+#ifdef MOZ_HOST_FRAMES
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetScreen(mHostView, mSizeMode == nsSizeMode_Fullscreen, false);
+  }
+#endif
 }
 
 void HeadlessWidget::Enable(bool aState) { mEnabled = aState; }
@@ -224,6 +339,7 @@ void HeadlessWidget::MoveInternal(int32_t aX, int32_t aY) {
 
   mBounds.MoveTo(aX, aY);
   NotifyWindowMoved(mBounds.TopLeft());
+  PlacePopup();
 }
 
 LayoutDeviceIntPoint HeadlessWidget::WidgetToScreenOffset() {
@@ -262,6 +378,7 @@ void HeadlessWidget::ResizeInternal(int32_t aWidth, int32_t aHeight,
   if (mAttachedWidgetListener) {
     mAttachedWidgetListener->WindowResized(this, mBounds.Size());
   }
+  PlacePopup();
 }
 
 void HeadlessWidget::Resize(const DesktopRect& aRect, bool aRepaint) {
@@ -280,7 +397,11 @@ void HeadlessWidget::SetSizeMode(nsSizeMode aMode) {
   }
 
   if (aMode == nsSizeMode_Normal && mSizeMode == nsSizeMode_Fullscreen) {
-    MakeFullScreen(false);
+    // AppWindow asks for this whenever it is resized, and the host resizes
+    // the view of a fullscreen page as it does any other.
+    if (!mHostView) {
+      MakeFullScreen(false);
+    }
     return;
   }
 
@@ -354,6 +475,14 @@ nsresult HeadlessWidget::MakeFullScreen(bool aFullScreen) {
   if (mWidgetListener) {
     mWidgetListener->SizeModeChanged(mSizeMode);
   }
+
+#ifdef MOZ_HOST_FRAMES
+  // The host decides how large a fullscreen page is, and resizes the view.
+  if (gfxPlatform::HostPresentsFrames()) {
+    HostSetScreen(mHostView, aFullScreen, mPointerLocked);
+    return NS_OK;
+  }
+#endif
 
   // Real widget backends don't seem to follow a common approach for
   // when and how many resize events are triggered during fullscreen

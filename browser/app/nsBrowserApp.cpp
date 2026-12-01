@@ -102,7 +102,12 @@ __attribute__((constructor)) static void SSE2Check() {
 
 using namespace mozilla;
 
-#define kDesktopFolder "browser"
+// A project without an application directory builds this file with
+// kDesktopFolder defined as nullptr, which makes the GRE directory the
+// application directory.
+#ifndef kDesktopFolder
+#  define kDesktopFolder "browser"
+#endif
 
 // Only `Output` below cares about this, and only on Windows, where it decides
 // whether to pop up a message box.

@@ -1,0 +1,40 @@
+# -*- Mode: python; indent-tabs-mode: nil; tab-width: 40 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at http://mozilla.org/MPL/2.0/.
+
+# GeckoView without a front-end of its own: the host process (Emacs) is the
+# browser, reached through mobile/emacs/host.
+
+# GeckoViewHistory.cpp reaches the embedder through widget/android's and
+# widget/uikit's nsWindow, so history stays in Places.
+imply_option("MOZ_PLACES", True)
+
+# Accounts and what they sync are the desktop's, in services/, driven by
+# host/EmacsAccount.sys.mjs in place of the desktop's front-end.
+imply_option("MOZ_SERVICES_SYNC", True)
+
+# Sites sniff for Firefox and turn other Gecko names away, so the UA is
+# Firefox's, as GeckoView's is.
+imply_option("MOZ_APP_UA_NAME", "Firefox")
+imply_option("MOZ_APP_VENDOR", "0WD0")
+imply_option("MOZ_APP_ID", "{1fa90726-ef28-458a-a9b5-5321821aa9a2}")
+imply_option("BROWSER_CHROME_URL", "chrome://geckoview/content/geckoview.xhtml")
+imply_option("--enable-updater", False)
+
+# The DevTools whole, as the desktop's, for about:debugging and its toolboxes
+# in pages of their own.
+imply_option("MOZ_DEVTOOLS", "all")
+
+# Headless compositor widgets can hand their frames to the host (host/frames.h).
+set_define("MOZ_HOST_FRAMES", True)
+
+
+@depends(target)
+def check_target(target):
+    if target.kernel != "Linux":
+        die("mobile/emacs only builds for Linux")
+
+
+include("../shared/moz.configure")
+include("../../toolkit/moz.configure")

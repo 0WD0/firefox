@@ -33,6 +33,10 @@ class HeadlessCompositorWidget : public CompositorWidget,
 
   void ObserveVsync(VsyncObserver* aObserver) override;
 
+#ifdef MOZ_HOST_FRAMES
+  layers::NativeLayerRoot* GetNativeLayerRoot() override;
+#endif
+
   // CompositorWidgetDelegate Overrides
 
   HeadlessCompositorWidget* AsHeadlessCompositorWidget() override {
@@ -41,6 +45,9 @@ class HeadlessCompositorWidget : public CompositorWidget,
 
  private:
   HeadlessWidget* mWidget;
+#ifdef MOZ_HOST_FRAMES
+  RefPtr<layers::NativeLayerRoot> mNativeLayerRoot;
+#endif
 
   // See GtkCompositorWidget for the justification for this mutex.
   DataMutex<LayoutDeviceIntSize> mClientSize;

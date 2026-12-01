@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>Quokka almanac</title>
+<script>
+  // Asked for with ?late, the page names an icon the server is slow with,
+  // and with ?bare none.
+  if (location.search != "?bare") {
+    const icon = document.createElement("link");
+    icon.rel = "icon";
+    icon.href = "history-test.png" + (location.search == "?late" ? "?late" : "");
+    document.head.append(icon);
+  }
+</script>
+<p>A page to have been to.</p>

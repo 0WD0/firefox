@@ -91,7 +91,7 @@ class TabManagerClass {
       return null;
     }
 
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       return new lazy.MobileTabBrowser(win);
     } else if (lazy.AppInfo.isFirefox) {
       return win.gBrowser;
@@ -138,7 +138,9 @@ class TabManagerClass {
       tabIndex = this.getTabsForWindow(window).indexOf(referenceTab) + 1;
     }
 
-    const tabBrowser = this.getTabBrowser(window);
+    const tabBrowser =
+      this.getTabBrowser(window) ??
+      (lazy.AppInfo.isGeckoView ? new lazy.MobileTabBrowser(null) : null);
 
     const tab = await tabBrowser.addTab("about:blank", {
       tabIndex,
@@ -292,7 +294,7 @@ class TabManagerClass {
   }
 
   supportsTabs() {
-    return lazy.AppInfo.isAndroid || lazy.AppInfo.isFirefox;
+    return lazy.AppInfo.isGeckoView || lazy.AppInfo.isFirefox;
   }
 }
 

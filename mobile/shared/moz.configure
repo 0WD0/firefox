@@ -3,3 +3,5 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 set_define("MOZ_GECKOVIEW", True)
+# Component manifests test substitutions, not defines.
+set_config("MOZ_GECKOVIEW", True)
