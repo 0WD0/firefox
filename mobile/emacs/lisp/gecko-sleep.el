@@ -80,6 +80,7 @@ It is what GeckoView:RestoreState takes: history, scrolldata, formdata.")
 (defun gecko--slept (page)
   "Note that PAGE sleeps, and wake it if a window shows it by now."
   (with-current-buffer page
+    (gecko--view-forget)
     (setq gecko--asleep t
           gecko--view nil
           gecko--size nil

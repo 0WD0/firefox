@@ -215,6 +215,11 @@ Each takes the reply's data and whether it is a success.")
       (put-text-property (point-min) (point-max) 'line-prefix
                          (and (> left 0) `(space :width (,left)))))))
 
+(defun gecko--view-forget ()
+  "Release client-side resources for the current Gecko view."
+  (when (and gecko--view (eq gecko--view-backend 'egfx))
+    (gecko-egfx--forget gecko--view)))
+
 (defun gecko--view-send-key (view event)
   (if (eq gecko--view-backend 'egfx)
       (gecko-egfx--key view event)
@@ -1712,8 +1717,7 @@ defaults to the current page's browsing mode.  Return the page."
 
 (defun gecko--close ()
   "Close the page's session; Gecko stops with the last page."
-  (when (and gecko--view (eq gecko--view-backend 'egfx))
-    (gecko-egfx--forget gecko--view))
+  (gecko--view-forget)
   (remhash gecko--id gecko--pages)
   (when (and (process-live-p gecko--connection) (not gecko--asleep))
     (gecko--send `((t . "close") (id . ,gecko--id))))
