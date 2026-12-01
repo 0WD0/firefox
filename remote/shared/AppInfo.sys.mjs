@@ -13,6 +13,7 @@ const ID_THUNDERBIRD = "{3550f703-e582-4d05-9a08-453d09bdfdc6}";
  *
  * @typedef {object} AppInfo
  * @property {boolean} isAndroid - Whether the application runs on Android.
+ * @property {boolean} isGeckoView - Whether the application uses GeckoView.
  * @property {boolean} isLinux - Whether the application runs on Linux.
  * @property {boolean} isMac - Whether the application runs on Mac OS.
  * @property {boolean} isWindows - Whether the application runs on Windows.
@@ -38,6 +39,10 @@ export const AppInfo = new Proxy(
 
 ChromeUtils.defineLazyGetter(AppInfo, "isAndroid", () => {
   return Services.appinfo.OS === "Android";
+});
+
+ChromeUtils.defineLazyGetter(AppInfo, "isGeckoView", () => {
+  return AppInfo.isAndroid || Boolean(AppConstants.MOZ_GECKOVIEW);
 });
 
 ChromeUtils.defineLazyGetter(AppInfo, "isLinux", () => {

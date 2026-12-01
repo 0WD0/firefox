@@ -31,6 +31,17 @@ class nsTextControlFrame final : public mozilla::ScrollContainerFrame {
 
   void DidSetComputedStyle(ComputedStyle* aOldComputedStyle) override;
 
+  /**
+   * Draw the focused field ELEMENT as PICTURE shows it, rather than its
+   * text: the input method of the parent process (the Emacs host) draws
+   * the field itself.  A null PICTURE gives the field its own drawing
+   * back.  One field has a picture at a time.
+   */
+  static void SetHostPicture(Element* aElement,
+                             mozilla::gfx::SourceSurface* aPicture);
+  void BuildDisplayList(nsDisplayListBuilder* aBuilder,
+                        const nsDisplayListSet& aLists) override;
+
   virtual ~nsTextControlFrame();
 
   /**

@@ -42,13 +42,17 @@ add_task(async function () {
   // Descriptor's getTarget will only work if the TargetCommand watches for the first top target
   await commands.targetCommand.startListening();
 
-  // For now, we can't spawn a commands flagged as 'local tab' via URL query params
-  // The only way to has isLocalTab is to create the toolbox via showToolboxForTab
-  // and spawn the command via CommandsFactory.forTab.
+  // A tab of this process referred to by its browserId is a local tab, but
+  // not a tabbrowser <tab>, which only CommandsFactory.forTab gives.
   is(
     commands.descriptorFront.isLocalTab,
-    false,
-    "Even if we refer to a local tab, isLocalTab is false (for now)"
+    true,
+    "A tab of this process referred to by URL is a local tab"
+  );
+  is(
+    commands.descriptorFront.localTab,
+    null,
+    "A tab referred to by URL has no tabbrowser <tab>"
   );
 
   target = await commands.descriptorFront.getTarget();

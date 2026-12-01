@@ -2,9 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this file,
  * You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
 import { GeckoViewUtils } from "resource://gre/modules/GeckoViewUtils.sys.mjs";
 
 const lazy = {};
+
+ChromeUtils.defineESModuleGetters(lazy, {
+  EventDispatcher: "resource://gre/modules/Messaging.sys.mjs",
+});
 
 ChromeUtils.defineLazyGetter(lazy, "require", () => {
   const { require } = ChromeUtils.importESModule(
@@ -63,6 +68,18 @@ export var GeckoViewRemoteDebugger = {
     lazy.DevToolsServer.chromeWindowType = "navigator:geckoview";
     // Force the Server to stay alive even if there are no connections at the moment.
     lazy.DevToolsServer.keepAlive = true;
+
+    // On Linux, where an abstract socket is open to every process and the
+    // DevTools of a desktop Firefox connect to a port, the port of the
+    // desktop's --start-debugger-server on the loopback interface, with
+    // each connection allowed by the embedder.
+    if (AppConstants.platform == "linux") {
+      this._isEnabled = true;
+      this._usbDebugger.start(
+        Services.prefs.getIntPref("devtools.debugger.remote-port")
+      );
+      return;
+    }
 
     // Socket address for USB remote debugger expects
     // @{package_name}/firefox-debugger-socket format.
@@ -137,7 +154,18 @@ class USBRemoteDebugger {
     }
 
     if (aSession.server.port) {
-      return lazy.DevToolsServer.AuthenticationResult.DENY;
+      if (AppConstants.platform != "linux") {
+        return lazy.DevToolsServer.AuthenticationResult.DENY;
+      }
+      const { DENY, ALLOW } = lazy.DevToolsServer.AuthenticationResult;
+      return lazy.EventDispatcher.instance
+        .sendRequestForResult("GeckoView:RemoteDebugger:Allow", {
+          client: `${aSession.client.host}:${aSession.client.port}`,
+        })
+        .then(
+          allow => (allow ? ALLOW : DENY),
+          () => DENY
+        );
     }
     return lazy.DevToolsServer.AuthenticationResult.ALLOW;
   }

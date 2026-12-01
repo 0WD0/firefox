@@ -100,6 +100,8 @@ typedef void* (*PFNEGLGETPROCADDRESS)(const char*);
 #define EGL_RED_SIZE 0x3024
 #define EGL_NONE 0x3038
 #define EGL_RENDERABLE_TYPE 0x3040
+#define EGL_SURFACE_TYPE 0x3033
+#define EGL_PBUFFER_BIT 0x0001
 #define EGL_VENDOR 0x3053
 #define EGL_EXTENSIONS 0x3055
 #define EGL_CONTEXT_MAJOR_VERSION 0x3098
@@ -108,6 +110,7 @@ typedef void* (*PFNEGLGETPROCADDRESS)(const char*);
 #define EGL_DEVICE_EXT 0x322C
 #define EGL_DRM_DEVICE_FILE_EXT 0x3233
 #define EGL_DRM_RENDER_NODE_FILE_EXT 0x3377
+#define EGL_PLATFORM_DEVICE_EXT 0x313F
 
 // DRM fourcc format codes
 #define DRM_FORMAT_XRGB8888 0x34325258
@@ -462,7 +465,8 @@ static void query_egl_dmabuf_modifiers(EGLDisplay dpy,
 }
 
 static bool get_egl_gl_status(EGLDisplay dpy,
-                              PFNEGLGETPROCADDRESS eglGetProcAddress) {
+                              PFNEGLGETPROCADDRESS eglGetProcAddress,
+                              bool aDevice) {
   typedef EGLBoolean (*PFNEGLCHOOSECONFIGPROC)(
       EGLDisplay dpy, EGLint const* attrib_list, EGLConfig* configs,
       EGLint config_size, EGLint* num_config);
@@ -529,6 +533,11 @@ static bool get_egl_gl_status(EGLDisplay dpy,
   if (useGles) {
     attribs.push_back(EGL_RENDERABLE_TYPE);
     attribs.push_back(EGL_OPENGL_ES2_BIT);
+  }
+  if (aDevice) {
+    // A GPU's own display has no window configs, which are the default.
+    attribs.push_back(EGL_SURFACE_TYPE);
+    attribs.push_back(EGL_PBUFFER_BIT);
   }
   attribs.push_back(EGL_NONE);
 
@@ -628,8 +637,50 @@ static bool get_egl_gl_status(EGLDisplay dpy,
   return true;
 }
 
-static bool get_egl_status(EGLNativeDisplayType native_dpy,
-                           bool aLoadModifiers) {
+// The display of the first GPU with a DRM render node, for a process that has
+// no window system to ask.
+static EGLDisplay get_device_display(PFNEGLGETPROCADDRESS eglGetProcAddress) {
+  typedef EGLBoolean (*PFNEGLQUERYDEVICESEXTPROC)(
+      EGLint max_devices, EGLDeviceEXT* devices, EGLint* num_devices);
+  PFNEGLQUERYDEVICESEXTPROC eglQueryDevicesEXT =
+      cast<PFNEGLQUERYDEVICESEXTPROC>(eglGetProcAddress("eglQueryDevicesEXT"));
+  typedef const char* (*PFNEGLQUERYDEVICESTRINGEXTPROC)(EGLDeviceEXT device,
+                                                        EGLint name);
+  PFNEGLQUERYDEVICESTRINGEXTPROC eglQueryDeviceStringEXT =
+      cast<PFNEGLQUERYDEVICESTRINGEXTPROC>(
+          eglGetProcAddress("eglQueryDeviceStringEXT"));
+  typedef EGLDisplay (*PFNEGLGETPLATFORMDISPLAYEXTPROC)(
+      EGLint platform, void* native_display, const EGLint* attrib_list);
+  PFNEGLGETPLATFORMDISPLAYEXTPROC eglGetPlatformDisplayEXT =
+      cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
+          eglGetProcAddress("eglGetPlatformDisplayEXT"));
+  if (!eglQueryDevicesEXT || !eglQueryDeviceStringEXT ||
+      !eglGetPlatformDisplayEXT) {
+    record_warning("libEGL cannot enumerate devices");
+    return nullptr;
+  }
+
+  EGLDeviceEXT devices[16];
+  EGLint count = 0;
+  if (!eglQueryDevicesEXT(16, devices, &count)) {
+    record_warning("eglQueryDevicesEXT failed");
+    return nullptr;
+  }
+  for (EGLint i = 0; i < count; i++) {
+    const char* node =
+        eglQueryDeviceStringEXT(devices[i], EGL_DRM_RENDER_NODE_FILE_EXT);
+    if (node && *node) {
+      return eglGetPlatformDisplayEXT(EGL_PLATFORM_DEVICE_EXT, devices[i],
+                                      nullptr);
+    }
+  }
+  record_warning("no EGL device has a DRM render node");
+  return nullptr;
+}
+
+// With aDevice, native_dpy is ignored and the display is a GPU's own.
+static bool get_egl_status(EGLNativeDisplayType native_dpy, bool aLoadModifiers,
+                           bool aDevice = false) {
   log("GLX_TEST: get_egl_status start\n");
 
   EGLDisplay dpy = nullptr;
@@ -677,7 +728,8 @@ static bool get_egl_status(EGLNativeDisplayType native_dpy,
 
   log("GLX_TEST: get_egl_status eglGetDisplay()\n");
 
-  dpy = eglGetDisplay(native_dpy);
+  dpy = aDevice ? get_device_display(eglGetProcAddress)
+                : eglGetDisplay(native_dpy);
   if (!dpy) {
     record_warning("libEGL no display");
     return false;
@@ -705,7 +757,7 @@ static bool get_egl_status(EGLNativeDisplayType native_dpy,
     }
   }
 
-  bool ret = get_egl_gl_status(dpy, eglGetProcAddress);
+  bool ret = get_egl_gl_status(dpy, eglGetProcAddress, aDevice);
 
   if (aLoadModifiers) {
     query_egl_dmabuf_modifiers(dpy, eglGetProcAddress);
@@ -1062,6 +1114,18 @@ int childgltest(bool aWayland) {
 
   // Get a list of all GPUs from the PCI bus.
   get_pci_status();
+
+  // A host that presents the frames itself gives Gecko no window system.
+  if (getenv("MOZ_HEADLESS") && getenv("EMACS_GECKO_FRAMES")) {
+    if (get_egl_status(nullptr, /* aLoadModifiers */ true,
+                       /* aDevice */ true)) {
+      record_value("TEST_TYPE\nEGL\n");
+    } else {
+      record_error("EGL test failed");
+    }
+    record_flush();
+    return EXIT_SUCCESS;
+  }
 
 #ifdef MOZ_WAYLAND
   if (aWayland) {

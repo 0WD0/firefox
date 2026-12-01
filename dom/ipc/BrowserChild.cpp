@@ -23,6 +23,7 @@
 #include "mozilla/EventForwards.h"
 #include "mozilla/EventListenerManager.h"
 #include "mozilla/HoldDropJSObjects.h"
+#include "mozilla/IMEContentObserver.h"
 #include "mozilla/IMEStateManager.h"
 #include "mozilla/LookAndFeel.h"
 #include "mozilla/MediaFeatureChange.h"
@@ -61,6 +62,7 @@
 #include "mozilla/dom/WindowGlobalChild.h"
 #include "mozilla/dom/WindowProxyHolder.h"
 #include "mozilla/gfx/CrossProcessPaint.h"
+#include "mozilla/gfx/DataSurfaceHelpers.h"
 #include "mozilla/gfx/Matrix.h"
 #include "mozilla/ipc/BackgroundChild.h"
 #include "mozilla/ipc/BackgroundUtils.h"
@@ -80,6 +82,7 @@
 #include "mozilla/layers/WebRenderLayerManager.h"
 #include "mozilla/widget/ScreenManager.h"
 #include "mozilla/widget/WidgetLogging.h"
+#include "nsCSSRendering.h"
 #include "nsCommandParams.h"
 #include "nsContentPermissionHelper.h"
 #include "nsContentUtils.h"
@@ -113,6 +116,7 @@
 #include "nsPIWindowRoot.h"
 #include "nsPrintfCString.h"
 #include "nsRefreshDriver.h"
+#include "nsTextControlFrame.h"
 #include "nsThreadManager.h"
 #include "nsThreadUtils.h"
 #include "nsVariant.h"
@@ -2630,11 +2634,23 @@ mozilla::ipc::IPCResult BrowserChild::RecvNormalPriorityCompositionEvent(
   return RecvCompositionEvent(aEvent);
 }
 
+// What an editing event from the parent did is reported before the event is
+// acknowledged, so that once the parent hears of the acknowledgement, it
+// knows all that the event did.  An input method there that keeps a copy
+// of the focused field, as the Emacs host does, relies on that.
+static void ReportIMEChanges() {
+  if (RefPtr<IMEContentObserver> observer =
+          IMEStateManager::GetActiveContentObserver()) {
+    observer->TryToFlushPendingNotifications(false);
+  }
+}
+
 mozilla::ipc::IPCResult BrowserChild::RecvSelectionEvent(
     const WidgetSelectionEvent& aEvent) {
   WidgetSelectionEvent localEvent(aEvent);
   localEvent.mWidget = mPuppetWidget;
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(aEvent.mMessage, 0u);
   return IPC_OK();
 }
@@ -2649,6 +2665,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvSimpleContentCommandEvent(
   WidgetContentCommandEvent localEvent(true, aMessage, mPuppetWidget);
   localEvent.MarkAsComingFromAnotherProcess();
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(aMessage, 0u);
   return IPC_OK();
 }
@@ -2667,6 +2684,7 @@ mozilla::ipc::IPCResult BrowserChild::RecvInsertText(
   localEvent.mString = Some(nsString(aStringToInsert));
   localEvent.MarkAsComingFromAnotherProcess();
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(eContentCommandInsertText, 0u);
   return IPC_OK();
 }
@@ -2688,8 +2706,48 @@ mozilla::ipc::IPCResult BrowserChild::RecvReplaceText(
   localEvent.mSelection.mPreventSetSelection = aPreventSetSelection;
   localEvent.MarkAsComingFromAnotherProcess();
   DispatchWidgetEventViaAPZ(localEvent);
+  ReportIMEChanges();
   (void)SendOnEventNeedingAckHandled(eContentCommandReplaceText, 0u);
   return IPC_OK();
+}
+
+mozilla::ipc::IPCResult BrowserChild::RecvHostFieldPicture(
+    BigBuffer&& aPixels, const IntSize& aSize) {
+  RefPtr<gfx::DataSourceSurface> picture;
+  if (!aSize.IsEmpty() &&
+      aPixels.Size() >= size_t(aSize.width) * 4 * aSize.height) {
+    picture = gfx::CreateDataSourceSurfaceFromData(
+        aSize, gfx::SurfaceFormat::B8G8R8A8, aPixels.Data(), aSize.width * 4);
+  }
+  nsTextControlFrame::SetHostPicture(IMEStateManager::GetFocusedElement(),
+                                     picture);
+  return IPC_OK();
+}
+
+void BrowserChild::ReportHostFieldLook() {
+  Element* element = IMEStateManager::GetFocusedElement();
+  nsIFrame* frame = element ? element->GetPrimaryFrame() : nullptr;
+  if (!frame) {
+    return;
+  }
+  // What shows behind the text: the field's own background, or that of
+  // what it lets through.
+  const nscolor background =
+      nsCSSRendering::FindEffectiveBackgroundColor(frame, false).mColor;
+  auto rgb = [&](nscolor aColor) {
+    aColor = NS_ComposeColors(background, aColor);
+    return uint32_t(NS_GET_R(aColor)) << 16 | NS_GET_G(aColor) << 8 |
+           NS_GET_B(aColor);
+  };
+  // A field whose text does not show lies over what the page draws of it
+  // instead, as the single field of a code over its boxes does.
+  const nscolor color = frame->GetVisitedDependentColor(&nsStyleText::mColor);
+  bool shows = NS_GET_A(color) != 0;
+  for (nsIFrame* f = frame; shows && f; f = f->GetParent()) {
+    shows = f->StyleEffects()->mOpacity != 0.0f;
+  }
+  (void)SendHostFieldLook(rgb(color), rgb(background),
+                          rgb(frame->GetCaretColorAt(0)), shows);
 }
 
 mozilla::ipc::IPCResult BrowserChild::RecvNormalPriorityReplaceText(

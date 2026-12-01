@@ -1,0 +1,97 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>{}</title>
+<!-- A page for input-test.el: every input it gets shows in its title. -->
+<style>
+  body { font: 16px sans-serif; margin: 0; }
+  #button, #lock, #field, #link { position: absolute; left: 20px; }
+  #button { top: 20px; width: 160px; height: 40px; }
+  #button:hover { background: gold; }
+  #lock { left: 220px; top: 20px; width: 100px; height: 40px; }
+  #field { top: 80px; width: 300px; height: 30px;
+           color: #123456; background: #fffbe6; caret-color: #c00000; }
+  #link { top: 130px; }
+  #words { position: absolute; left: 20px; top: 160px; margin: 0; }
+  #more { position: absolute; left: 20px; top: 185px; margin: 0; }
+  #tall { height: 3000px; }
+</style>
+<button id="button">button</button>
+<button id="lock">lock</button>
+<input id="field">
+<a id="link" href="#there">a link</a>
+<p id="words">alpha beta gamma delta</p>
+<p id="more">epsilon zeta</p>
+<div id="tall"></div>
+<p>tiny</p>
+<p>omega psi chi phi upsilon tau sigma rho pi omicron xi nu mu lambda</p>
+<!-- Two lines, "ab" and "cd", with the space between them where it wraps. -->
+<pre>ef
+
+gh
+ij
+
+kl</pre>
+<div><img width="40" height="20" alt=""></div>
+<p style="width: 4ch; font-family: monospace">ab cd</p>
+<script>
+  const state = {
+    clicks: 0, doubles: 0, text: "", taken: "", scroll: 0, over: "",
+    focus: "", escapes: 0, ups: 0, locked: false, selection: "", hash: "",
+    downs: 0, enters: "", pointer: "", zoom: 1,
+  };
+  const show = () => (document.title = JSON.stringify(state));
+  const button = document.getElementById("button");
+  const field = document.getElementById("field");
+  for (const id of ["button", "link"]) {
+    document.getElementById(id).onmouseenter = () => ((state.over = id), show());
+  }
+  document.documentElement.onmouseleave = () => ((state.over = "out"), show());
+  button.onclick = () => (state.clicks++, show());
+  addEventListener("mousedown", () => (state.downs++, show()));
+  addEventListener("pointerdown", event => ((state.pointer = event.pointerType), show()));
+  visualViewport.addEventListener(
+    "resize", () => ((state.zoom = Math.round(visualViewport.scale * 100) / 100), show()));
+  button.ondblclick = () => (state.doubles++, show());
+  field.oninput = () => {
+    // The page has its own say: "!!" shouts what came before.
+    if (field.value.endsWith("!!")) {
+      field.value = field.value.slice(0, -2).toUpperCase();
+    }
+    state.text = field.value;
+    show();
+  };
+  for (const type of ["focusin", "focusout"]) {
+    addEventListener(type, () =>
+      setTimeout(() => ((state.focus = document.activeElement.id), show())));
+  }
+  // The page keeps "j" for itself wherever the focus is.
+  addEventListener("keydown", event => {
+    if (event.key == "j") {
+      event.preventDefault();
+      state.taken += "j";
+    }
+    if (event.key == "Escape") {
+      state.escapes++;
+    }
+    if (event.key == "Enter") {
+      state.enters += (event.shiftKey ? "S-" : "") + (event.ctrlKey ? "C-" : "")
+        + "RET ";
+    }
+    show();
+  });
+  addEventListener("keyup", () => (state.ups++, show()));
+  addEventListener("scroll", () => ((state.scroll = Math.round(scrollY)), show()));
+  document.getElementById("lock").onclick = () => document.body.requestPointerLock();
+  document.addEventListener("pointerlockchange", () => {
+    state.locked = !!document.pointerLockElement;
+    show();
+  });
+  document.addEventListener("selectionchange", () => {
+    state.selection = getSelection().toString();
+    show();
+  });
+  addEventListener("hashchange", () => ((state.hash = location.hash), show()));
+  // A script, not the user, puts the focus in the field.
+  setTimeout(() => field.focus(), 300);
+  show();
+</script>

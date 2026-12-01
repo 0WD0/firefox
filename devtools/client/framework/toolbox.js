@@ -171,6 +171,11 @@ loader.lazyRequireGetter(
 );
 loader.lazyRequireGetter(
   this,
+  "EmbedderResponsive",
+  "resource://devtools/client/responsive/embedder.js"
+);
+loader.lazyRequireGetter(
+  this,
   "DevToolsUtils",
   "resource://devtools/shared/DevToolsUtils.js"
 );
@@ -887,7 +892,7 @@ class Toolbox extends EventEmitter {
     if (
       targetFront.targetForm.isPopup &&
       !targetFront.isTopLevel &&
-      this.#descriptorFront.isLocalTab
+      this.#descriptorFront.localTab
     ) {
       await this.switchHostToTab(targetFront.targetForm.browsingContextID);
     }
@@ -1967,7 +1972,7 @@ class Toolbox extends EventEmitter {
    * the host changes.
    */
   #buildDockOptions() {
-    if (!this.#descriptorFront.isLocalTab) {
+    if (!this.#descriptorFront.localTab) {
       this.component.setDockOptionsEnabled(false);
       this.component.setCanCloseToolbox(false);
       return;
@@ -2371,6 +2376,17 @@ class Toolbox extends EventEmitter {
   }
 
   /**
+   * Whether the responsive mode is there for the tab: the desktop's for a
+   * tabbrowser tab, or else the embedder's.
+   */
+  get canLaunchResponsiveMode() {
+    return (
+      !!this.commands.descriptorFront.localTab ||
+      EmbedderResponsive.isSupported(this)
+    );
+  }
+
+  /**
    * Launches the responsive mode with a specific width or height.
    *
    * @param  {object} options
@@ -2378,6 +2394,10 @@ class Toolbox extends EventEmitter {
    */
   async launchResponsiveMode(options = {}) {
     const tab = this.commands.descriptorFront.localTab;
+    if (!tab) {
+      EmbedderResponsive.request(this, options);
+      return;
+    }
     const win = tab.ownerDocument.defaultView;
 
     await ResponsiveUIManager.openIfNeeded(win, tab, {
@@ -3947,7 +3967,7 @@ class Toolbox extends EventEmitter {
    *        The host type of the new host object
    */
   switchHost(hostType) {
-    if (hostType == this.hostType || !this.#descriptorFront.isLocalTab) {
+    if (hostType == this.hostType || !this.#descriptorFront.localTab) {
       return null;
     }
 

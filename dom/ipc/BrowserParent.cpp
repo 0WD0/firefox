@@ -62,6 +62,7 @@
 #include "mozilla/layout/RemoteLayerTreeOwner.h"
 #include "mozilla/net/CookieJarSettings.h"
 #include "mozilla/net/NeckoChild.h"
+#include "mozilla/widget/HostFrames.h"
 #include "mozilla/widget/Screen.h"
 #include "mozilla/widget/WidgetLogging.h"
 #include "nsCOMPtr.h"
@@ -2579,6 +2580,14 @@ mozilla::ipc::IPCResult BrowserParent::RecvNotifyIMEPositionChange(
   }
   mContentCache.AssignContent(aContentCache, widget, &aIMENotification);
   mContentCache.MaybeNotifyIME(widget, aIMENotification);
+  return IPC_OK();
+}
+
+mozilla::ipc::IPCResult BrowserParent::RecvHostFieldLook(uint32_t aColor,
+                                                         uint32_t aBackground,
+                                                         uint32_t aCaret,
+                                                         bool aShows) {
+  widget::HostSetFieldLook(aColor, aBackground, aCaret, aShows);
   return IPC_OK();
 }
 

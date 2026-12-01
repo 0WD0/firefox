@@ -503,6 +503,12 @@ class RemoteAgentParentProcess {
           throw Error(`Unable to start remote agent: ${e}`);
         }
 
+        // Desktop GeckoView (GeckoEmacs) has no initial browser window at
+        // startup; tabs are created dynamically by the host or BiDi.
+        if (lazy.AppInfo.isGeckoView && !lazy.AppInfo.isAndroid) {
+          this.#browserStartupFinished.resolve();
+        }
+
         break;
 
       // Used to wait until the initial application window has been opened.
@@ -595,17 +601,23 @@ class RemoteAgentParentProcess {
       return -1;
     }
 
-    if (!lazy.AppInfo.isFirefox) {
+    if (!lazy.AppInfo.isFirefox && !lazy.AppInfo.isGeckoView) {
       throw new Error(
-        "RemoteAgent start is only supported for Firefox Desktop"
+        "RemoteAgent start is only supported for Firefox Desktop or GeckoView"
       );
     }
 
     // Make sure the application window is ready.
     const win = Services.wm.getMostRecentBrowserWindow();
-    if (win && win.gBrowserInit.idleTasksFinished) {
-      await win.gBrowserInit.idleTasksFinished;
-    } else {
+    if (lazy.AppInfo.isFirefox) {
+      if (win && win.gBrowserInit.idleTasksFinished) {
+        await win.gBrowserInit.idleTasksFinished;
+      } else {
+        throw new Error(
+          "Could not start remote agent dynamically with no window available"
+        );
+      }
+    } else if (win === null && lazy.AppInfo.isAndroid) {
       throw new Error(
         "Could not start remote agent dynamically with no window available"
       );

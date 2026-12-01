@@ -492,7 +492,7 @@ export class Capabilities extends Map {
       ["browserVersion", lazy.AppInfo.version],
       ["platformName", getWebDriverPlatformName()],
       ["proxy", new ProxyConfiguration()],
-      ["setWindowRect", !lazy.AppInfo.isAndroid],
+      ["setWindowRect", !lazy.AppInfo.isGeckoView],
       ["unhandledPromptBehavior", new lazy.UserPromptHandler()],
       ["userAgent", lazy.userAgent],
 
@@ -627,11 +627,11 @@ export class Capabilities extends Map {
             v,
             `Expected "${k}" to be a boolean, ` + lazy.pprint`got ${v}`
           );
-          if (!lazy.AppInfo.isAndroid && !v) {
+          if (!lazy.AppInfo.isGeckoView && !v) {
             throw new lazy.error.InvalidArgumentError(
               "setWindowRect cannot be disabled"
             );
-          } else if (lazy.AppInfo.isAndroid && v) {
+          } else if (lazy.AppInfo.isGeckoView && v) {
             throw new lazy.error.InvalidArgumentError(
               "setWindowRect is only supported on desktop"
             );
@@ -906,7 +906,7 @@ function getShutdownTimeout() {
 function getWebDriverBrowserName() {
   // Similar to chromedriver which reports "chrome" as browser name for all
   // WebView apps, we will report "firefox" for all GeckoView apps.
-  if (lazy.AppInfo.isAndroid) {
+  if (lazy.AppInfo.isGeckoView) {
     return "firefox";
   }
 

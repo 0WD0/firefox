@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>{}</title>
+<style>
+  body { margin: 0; background: #111; color: #eee; }
+  /* A player as wide as its column and as high as its picture, as
+     video.js lays one out. */
+  #column { width: 400px; }
+  #player { position: relative; width: 100%; height: 0; padding-top: 56.25%;
+            background: #246; }
+  #player.full { width: 100% !important; height: 100% !important;
+                 padding-top: 0 !important; }
+  #player button { position: absolute; left: 0; top: 0; width: 100px;
+                   height: 60px; }
+</style>
+<div id="column"><div id="player"><button id="go">full</button></div></div>
+<script>
+  const player = document.getElementById("player");
+  const keys = [];
+  player.onkeydown = event => keys.push([event.key, event.keyCode]);
+  const show = () => {
+    const box = player.getBoundingClientRect();
+    document.title = JSON.stringify({
+      full: document.fullscreenElement == player,
+      box: [box.x, box.y, box.width, box.height],
+      view: [innerWidth, innerHeight],
+      keys,
+    });
+  };
+  document.getElementById("go").onclick = () =>
+    document.fullscreenElement ? document.exitFullscreen()
+                               : player.requestFullscreen();
+  document.onfullscreenchange = () => {
+    player.classList.toggle("full", !!document.fullscreenElement);
+    show();
+  };
+  onresize = show;
+  setInterval(show, 200);
+  show();
+</script>

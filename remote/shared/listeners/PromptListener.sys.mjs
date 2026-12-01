@@ -100,7 +100,7 @@ export class PromptListener {
     }
 
     let contentBrowser;
-    if (lazy.AppInfo.isAndroid) {
+    if (lazy.AppInfo.isGeckoView) {
       const tabBrowser = lazy.TabManager.getTabBrowser(event.target);
       // Since on Android we always have only one tab we can just check
       // the selected tab.

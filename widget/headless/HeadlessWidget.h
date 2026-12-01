@@ -5,6 +5,8 @@
 #ifndef HEADLESSWIDGET_H
 #define HEADLESSWIDGET_H
 
+#include <atomic>
+
 #include "CompositorWidget.h"
 #include "mozilla/dom/WheelEventBinding.h"
 #include "mozilla/widget/InProcessCompositorWidget.h"
@@ -42,12 +44,15 @@ class HeadlessWidget final : public nsIWidget {
  public:
   HeadlessWidget();
 
+  // Names this widget's frames to a host that presents them.
+  uint32_t HostView() const { return mHostView; }
+  static HeadlessWidget* FromHostView(uint32_t aView);
+
   NS_INLINE_DECL_REFCOUNTING_INHERITED(HeadlessWidget, nsIWidget)
 
-  void* GetNativeData(uint32_t aDataType) override {
-    // Headless widgets have no native data.
-    return nullptr;
-  }
+  // Headless widgets have no native data, but the input context of a view a
+  // host presents is the widget's own.
+  void* GetNativeData(uint32_t aDataType) override;
 
   nsresult Create(nsIWidget* aParent, const LayoutDeviceIntRect& aRect,
                   const widget::InitData&) override;
@@ -68,6 +73,8 @@ class HeadlessWidget final : public nsIWidget {
   void Enable(bool aState) override;
   bool IsEnabled() const override;
   void SetFocus(Raise, mozilla::dom::CallerType aCallerType) override;
+  // A host that presents this widget's frames also draws its pointer.
+  void SetCursor(const Cursor&) override;
   LayoutDeviceIntRect GetBounds() override { return mBounds; }
   void Invalidate(const LayoutDeviceIntRect& aRect) override {
     // TODO: see if we need to do anything here.
@@ -77,11 +84,15 @@ class HeadlessWidget final : public nsIWidget {
     return NS_OK;
   }
   LayoutDeviceIntPoint WidgetToScreenOffset() override;
+  // A host that presents this widget's frames is also its keyboard and input
+  // method, and decides how fullscreen looks and what holding the pointer
+  // means.
   void SetInputContext(const InputContext& aContext,
-                       const InputContextAction& aAction) override {
-    mInputContext = aContext;
-  }
+                       const InputContextAction& aAction) override;
   InputContext GetInputContext() override { return mInputContext; }
+  TextEventDispatcherListener* GetNativeTextEventDispatcherListener() override;
+  void LockNativePointer(NativePointerLockMode) override;
+  void UnlockNativePointer() override;
 
   WindowRenderer* GetWindowRenderer() override;
 
@@ -129,6 +140,12 @@ class HeadlessWidget final : public nsIWidget {
 
  private:
   ~HeadlessWidget();
+  static inline std::atomic<uint32_t> sLastHostView{0};
+  static StaticAutoPtr<nsTArray<HeadlessWidget*>> sWidgets;
+  const uint32_t mHostView = ++sLastHostView;
+  bool mPointerLocked = false;
+  // Where the host last heard a popup shows on the view of its window.
+  LayoutDeviceIntRect mHostPopup;
   bool mEnabled;
   bool mVisible;
   bool mDestroyed;
@@ -149,6 +166,8 @@ class HeadlessWidget final : public nsIWidget {
   void ApplySizeModeSideEffects();
   // Move while maintaining size mode.
   void MoveInternal(int32_t aX, int32_t aY);
+  // Tells the host where a popup shows, if that changed.
+  void PlacePopup();
   // Resize while maintaining size mode.
   void ResizeInternal(int32_t aWidth, int32_t aHeight, bool aRepaint);
   // Similarly, we must track the active window ourselves in order

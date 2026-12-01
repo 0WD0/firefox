@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>{}</title>
+<style>
+  body { margin: 0; }
+  button, select, input { position: absolute; left: 20px; width: 200px; height: 30px; }
+</style>
+<!-- One row of 40 pixels for each thing to click. -->
+<button style="top:10px" onclick="alert('hello'); state.alert = true">alert</button>
+<button style="top:50px" onclick="state.confirm = confirm('sure?')">confirm</button>
+<button style="top:90px" onclick="state.prompt = prompt('name?', 'x')">prompt</button>
+<select style="top:130px" onchange="state.select = this.value">
+  <option>one<option>two<optgroup label="more"><option>three</optgroup>
+</select>
+<input style="top:170px" type="file" onchange="state.file = this.files[0].name">
+<input style="top:210px" type="color" onchange="state.color = this.value">
+<!-- Opens its window once the click no longer counts as the user asking. -->
+<button style="top:250px" onclick="setTimeout(() => window.open('about:blank#popup'), 5500)">popup</button>
+<script>
+  // What the prompts gave, for the test to read in the title.
+  const state = {};
+  setInterval(() => { document.title = JSON.stringify(state); }, 100);
+</script>

@@ -8,6 +8,10 @@ var {
   ActorRegistry,
 } = require("resource://devtools/server/actors/utils/actor-registry.js");
 var DevToolsUtils = require("resource://devtools/shared/DevToolsUtils.js");
+const { AppConstants } = ChromeUtils.importESModule(
+  "resource://gre/modules/AppConstants.sys.mjs",
+  { global: "contextual" }
+);
 var { dumpn } = DevToolsUtils;
 
 loader.lazyRequireGetter(
@@ -90,7 +94,9 @@ var DevToolsServer = {
    * window (i.e the global style editor). Set this to your main window type,
    * for example "navigator:browser".
    */
-  chromeWindowType: "navigator:browser",
+  chromeWindowType: AppConstants.MOZ_GECKOVIEW
+    ? "navigator:geckoview"
+    : "navigator:browser",
 
   /**
    * Allow debugging chrome of (parent or child) processes.
@@ -214,9 +220,13 @@ var DevToolsServer = {
     }
 
     if (root) {
-      const {
-        createRootActor,
-      } = require("resource://devtools/server/actors/webbrowser.js");
+      // GeckoView's windows each hold one browser, which its root actor
+      // lists.
+      const { createRootActor } = require(
+        AppConstants.MOZ_GECKOVIEW
+          ? "moz-src:///mobile/shared/modules/dbg-browser-actors.js"
+          : "resource://devtools/server/actors/webbrowser.js"
+      );
       this.setRootActor(createRootActor);
     }
 

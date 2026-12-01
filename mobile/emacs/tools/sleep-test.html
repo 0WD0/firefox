@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+<meta charset="utf-8">
+<title>{}</title>
+<style>
+  body { margin: 0; height: 4000px; }
+  #field { position: absolute; left: 20px; top: 20px; width: 200px;
+           height: 40px; }
+  #sound { position: fixed; left: 260px; top: 20px; width: 100px;
+           height: 40px; }
+</style>
+<input id="field">
+<button id="sound">sound</button>
+<!-- A tone too faint to hear, which is sound to Gecko all the same. -->
+<audio id="tone" src="sleep-test.wav" loop></audio>
+<script>
+  // How often the page loaded is its own to say: what it keeps in memory
+  // does not outlast its sleep.
+  const field = document.getElementById("field");
+  const tone = document.getElementById("tone");
+  tone.volume = 0.05;
+  document.getElementById("sound").onclick = () => tone.play();
+  const show = () =>
+    (document.title = JSON.stringify({
+      text: field.value,
+      scroll: Math.round(scrollY),
+      sound: !tone.paused && tone.currentTime > 0,
+    }));
+  setInterval(show, 100);
+  show();
+</script>

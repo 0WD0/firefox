@@ -170,7 +170,7 @@ class WebExtensionModule extends RootBiDiModule {
       lazy.pprint`Expected "moz:permanent" to be a boolean, got ${permanent}`
     );
 
-    if (lazy.AppInfo.isAndroid && allowPrivateBrowsing && !permanent) {
+    if (lazy.AppInfo.isGeckoView && allowPrivateBrowsing && !permanent) {
       // Bug 2030934: Temporary WebExtension installation does not work
       // for private browsing mode on Android.
       throw new lazy.error.UnsupportedOperationError(

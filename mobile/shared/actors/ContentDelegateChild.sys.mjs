@@ -2,17 +2,37 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 
+import { AppConstants } from "resource://gre/modules/AppConstants.sys.mjs";
 import { GeckoViewActorChild } from "resource://gre/modules/GeckoViewActorChild.sys.mjs";
 
 const lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
+  ContentDOMReference: "resource://gre/modules/ContentDOMReference.sys.mjs",
   ManifestObtainer: "moz-src:///dom/manifest/ManifestObtainer.sys.mjs",
   SelectionUtils: "resource://gre/modules/SelectionUtils.sys.mjs",
   SpellCheckHelper: "resource://gre/modules/InlineSpellChecker.sys.mjs",
 });
 
 const MAX_TEXT_LENGTH = 4096;
+
+function nearestParentAttribute(aNode, aAttribute) {
+  while (aNode && aNode.hasAttribute && !aNode.hasAttribute(aAttribute)) {
+    aNode = aNode.parentNode;
+  }
+  return aNode && aNode.getAttribute && aNode.getAttribute(aAttribute);
+}
+
+function createAbsoluteUri(aBaseUri, aUri) {
+  if (!aUri || !aBaseUri || !aBaseUri.displaySpec) {
+    return null;
+  }
+  return Services.io.newURI(aUri, null, aBaseUri).displaySpec;
+}
+
+function truncate(aText) {
+  return (aText && aText.substring(0, MAX_TEXT_LENGTH)) || null;
+}
 
 export class ContentDelegateChild extends GeckoViewActorChild {
   notifyParentOfViewportFit() {
@@ -120,6 +140,53 @@ export class ContentDelegateChild extends GeckoViewActorChild {
     return true;
   }
 
+  /**
+   * The front end on Linux, Emacs, has a menu for whatever the context menu
+   * is asked for on, as the desktop's: GeckoView:ContextMenu says what that
+   * is, at X, Y in pixels of the session's view.  With a link the event has
+   * its URI, with an image or media ELEMENTSRC, with a selection SELECTION,
+   * and EDITABLE in a field; TARGET finds the element again, as for the
+   * DevTools.  Commands such as cmd_copyImage act on it, as on the desktop.
+   */
+  #contextMenu(aEvent) {
+    const node = aEvent.composedTarget;
+    const win = node.ownerDocument.defaultView;
+    win.docShell.docViewer
+      .QueryInterface(Ci.nsIDocumentViewerEdit)
+      .setCommandNode(node);
+    const baseUri = node.ownerDocument.baseURIObject;
+    const elementType = ChromeUtils.getClassName(node);
+    let elementSrc = [
+      "HTMLImageElement",
+      "HTMLVideoElement",
+      "HTMLAudioElement",
+    ].includes(elementType)
+      ? node.currentSrc || node.src
+      : null;
+    if (elementSrc?.startsWith("blob:") && !URL.isBoundToBlob(elementSrc)) {
+      elementSrc = null;
+    }
+    const editFlags = lazy.SpellCheckHelper.isEditable(node, win);
+    this.sendAsyncMessage("GeckoView:ContextMenu", {
+      x: aEvent.screenX * win.devicePixelRatio,
+      y: aEvent.screenY * win.devicePixelRatio,
+      baseUri: baseUri?.displaySpec ?? null,
+      uri: createAbsoluteUri(baseUri, nearestParentAttribute(node, "href")),
+      title: truncate(nearestParentAttribute(node, "title")),
+      alt: truncate(nearestParentAttribute(node, "alt")),
+      elementType,
+      elementSrc: elementSrc || null,
+      linkText: truncate(node.innerText),
+      selection: truncate(lazy.SelectionUtils.getSelectionDetails(win).text),
+      editable: !!(
+        editFlags &
+        (lazy.SpellCheckHelper.EDITABLE | lazy.SpellCheckHelper.CONTENTEDITABLE)
+      ),
+      target: lazy.ContentDOMReference.get(node),
+    });
+    aEvent.preventDefault();
+  }
+
   // eslint-disable-next-line complexity
   handleEvent(aEvent) {
     debug`handleEvent: ${aEvent.type}`;
@@ -130,27 +197,14 @@ export class ContentDelegateChild extends GeckoViewActorChild {
           return;
         }
 
-        if (this.#showActionMenu(aEvent)) {
-          aEvent.preventDefault();
+        if (AppConstants.platform == "linux") {
+          this.#contextMenu(aEvent);
           return;
         }
 
-        function nearestParentAttribute(aNode, aAttribute) {
-          while (
-            aNode &&
-            aNode.hasAttribute &&
-            !aNode.hasAttribute(aAttribute)
-          ) {
-            aNode = aNode.parentNode;
-          }
-          return aNode && aNode.getAttribute && aNode.getAttribute(aAttribute);
-        }
-
-        function createAbsoluteUri(aBaseUri, aUri) {
-          if (!aUri || !aBaseUri || !aBaseUri.displaySpec) {
-            return null;
-          }
-          return Services.io.newURI(aUri, null, aBaseUri).displaySpec;
+        if (this.#showActionMenu(aEvent)) {
+          aEvent.preventDefault();
+          return;
         }
 
         const node = aEvent.composedTarget;
