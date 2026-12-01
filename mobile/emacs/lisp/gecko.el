@@ -5,13 +5,13 @@
 ;; file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "32.0") (evil "1.15.0"))
+;; Package-Requires: ((emacs "31.1") (evil "1.15.0"))
 
 ;;; Commentary:
 
-;; Gecko's pages in an Emacs whose Wayland backend can show views: each
-;; of Gecko's sessions, a page, shows over the windows of a buffer of its
-;; own.  `gecko-browse' shows a URL in a new page, starting `gecko-program'
+;; Gecko's pages in Emacs on native Wayland or on PGTK with egfx's GPU
+;; backend.  Each Gecko session has a buffer of its own.  `gecko-browse'
+;; shows a URL in a new page, starting `gecko-program'
 ;; with the browser profile in `gecko-profile-directory' the first time;
 ;; killing a page's buffer closes it, and Gecko stops with the last one
 ;; unless it downloads.  The tests, in wdoom, start a throwaway Gecko:
